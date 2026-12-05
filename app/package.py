@@ -13,9 +13,9 @@ from app.sop import highest_released_sop
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE = ROOT / "templates" / "Acquisition_Session_Record.xlsx"
 FOLDERS = ("00_Preparation", "01_Hunchly", "02_Screen_Recording",
-           "03_Network_Capture", "04_HTTP_Archive", "05_Native_Files",
+           "04_HTTP_Archive", "05_Native_Files",
            "06_Acquisition_Logs", "07_Integrity_Verification")
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 FIELDS = ("Case Number", "Case Name", "Acquisition ID", "Target URL",
           "Investigator", "SOP Version", "Preparation UTC", "Utility Version",
           "Git Commit", "Git Working Tree Status", "Repository", "Preparation ZIP")

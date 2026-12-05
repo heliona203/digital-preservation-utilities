@@ -14,6 +14,8 @@ This PySide6 application is for the regular administrative Windows computer only
 
 ## Acquisition laptop
 
+Routine acquisition uses Hunchly, OBS, Chrome DevTools (sanitized HAR) and native downloads as applicable. Packet capture is outside this workflow. Folder numbering retains a gap to preserve existing paths. For older acquisitions, retain and use their original SOP and emailed commands.
+
 1. Download ZIP and independently verify its SHA-256 against the emailed reference using the emailed native PowerShell command. Verification automatically saves a timestamped PASS/FAIL text log beside the ZIP. Do not continue after failure.
 2. Scan with Microsoft Defender, extract to a new folder, briefly visually review administrative files and confirm the evidence folders are empty. No separate scripted archive inventory inspection is required.
 3. Use the emailed environment command to record Windows, network and best-effort software versions. NOT DETECTED indicates an unresolved version rather than absence. Use emailed clock command at Start and End; it saves logs, but does not alter or independently certify the clock.

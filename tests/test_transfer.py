@@ -31,6 +31,8 @@ class TransferTests(unittest.TestCase):
             content = (Path(__file__).resolve().parents[1] / "command_templates" / filename).read_text(encoding="utf-8")
             self.assertIn(render_command(content, filename, '001 - Example', 'package.zip', 'a'*64), email)
         self.assertNotIn("02_inspect_zip.txt", email)
+        self.assertNotIn("Wireshark", email)
+        self.assertNotIn("Npcap", email)
 
     def test_missing_command_fails_closed(self):
         with TemporaryDirectory() as tmp:

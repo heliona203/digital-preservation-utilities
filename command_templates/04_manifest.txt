@@ -24,7 +24,8 @@
   try {
     if (!(Test-Path -LiteralPath $dir -PathType Container)) { throw 'Missing integrity directory' }
     if (Test-Path -LiteralPath $manifest) { throw 'Manifest already exists: do not overwrite' }
-    $folders = @('00_Preparation','01_Hunchly','02_Screen_Recording','03_Network_Capture','04_HTTP_Archive','05_Native_Files','06_Acquisition_Logs','07_Integrity_Verification')
+    $folders = @('00_Preparation','01_Hunchly','02_Screen_Recording','04_HTTP_Archive','05_Native_Files','06_Acquisition_Logs','07_Integrity_Verification')
+    if (Test-Path -LiteralPath (Join-Path $root '03_Network_Capture')) { throw 'Legacy acquisition layout: use the original SOP and commands' }
     $files = @(foreach ($folder in $folders) { Safe-Files (Join-Path $root $folder) })
     $files = @($files | Where-Object { !(Post-Manifest $_.FullName.Substring($root.Length+1)) } | Sort-Object FullName)
     if (!$files.Count) { throw 'No evidence or administrative files found' }
