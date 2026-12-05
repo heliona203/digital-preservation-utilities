@@ -1,0 +1,14 @@
+# Run before extraction. Paste the reference hash from the original email.
+& {
+    $ErrorActionPreference = 'Stop'
+    $zip = Read-Host 'Downloaded ZIP full path'
+    $expected = (Read-Host 'Expected SHA-256').Trim()
+    if ($expected -notmatch '^[0-9a-fA-F]{64}$') { throw 'Invalid reference hash' }
+    $log = "$zip.verification.txt"
+    if (Test-Path -LiteralPath $log) { throw 'Verification log already exists' }
+    $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
+    $match = $actual -eq $expected
+    @("UTC: $([DateTime]::UtcNow.ToString('o'))","Host: $env:COMPUTERNAME","Path: $zip","Expected: $expected","Actual: $actual","Match: $match") | Out-File -LiteralPath $log -NoClobber -Encoding utf8
+    Get-Content -LiteralPath $log
+    if (!$match) { throw 'Mismatch: do not extract' }
+}

@@ -1,0 +1,32 @@
+# Close all evidence files and Excel before running. Never overwrite a manifest.
+& {
+    $ErrorActionPreference = 'Stop'
+    $root = (Get-Item -LiteralPath (Read-Host 'Session directory')).FullName
+    $folders = @('01_Hunchly','02_Screen_Recording','03_Network_Capture','04_HTTP_Archive','05_Native_Files','06_Acquisition_Logs')
+    # Enumerate explicitly, including hidden files. Reject reparse points
+    # before descending into a directory.
+    function Get-SafeFiles($directory) {
+        $item = Get-Item -LiteralPath $directory -Force
+        if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unsafe directory: $directory" }
+        foreach ($child in Get-ChildItem -LiteralPath $directory -Force) {
+            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point: $child" }
+            if ($child.PSIsContainer) { Get-SafeFiles $child.FullName } else { $child }
+        }
+    }
+    $files = @(foreach ($folder in $folders) {
+        Get-SafeFiles (Join-Path $root $folder) | Where-Object {
+            $_.FullName -ne (Join-Path $root '06_Acquisition_Logs\Acquisition_Session_Record.xlsx')
+        }
+    })
+    $manifest = Join-Path $root '07_Integrity_Verification\SHA256_Manifest.csv'
+    if (Test-Path -LiteralPath $manifest) { throw 'Manifest exists' }
+    if (!$files.Count) { throw 'No files' }
+    $rows = @(foreach ($file in ($files | Sort-Object FullName)) {
+        [PSCustomObject]@{RelativePath=$file.FullName.Substring($root.Length+1);SizeBytes=$file.Length;SHA256=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash}
+    })
+    $rows | Export-Csv -LiteralPath $manifest -NoTypeInformation -NoClobber -Encoding UTF8
+    if (@(Import-Csv -LiteralPath $manifest).Count -ne $files.Count) { throw 'Manifest row count mismatch' }
+    Write-Host "Manifest contains $($files.Count) files"
+    # Send this manifest digest through Outlook, not the evidence contents.
+    Get-FileHash -LiteralPath $manifest -Algorithm SHA256
+}
