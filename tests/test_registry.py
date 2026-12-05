@@ -83,6 +83,13 @@ class Tests(unittest.TestCase):
                         self.assertEqual(info["B5"].value,url)
                         self.assertEqual(info["B7"].value,"1.4")
                         self.assertEqual(info["A20"].value,"Applicable SESSION IDs (comma-separated)")
+                        self.assertIsNone(info["A16"].value)
+                        self.assertIsNone(info["A17"].value)
+                        notes=wb["Notes"]
+                        self.assertEqual(notes["G1"].value,"SESSION ID")
+                        self.assertEqual(notes["H1"].value,"Session notes")
+                        self.assertIsNone(notes["I1"].value)
+                        self.assertIsNone(notes["J1"].value)
                         self.assertEqual(wb["Procedural Checklist"]["A2"].value,
                                          "Record start clock status and inspect results")
                         self.assertEqual(wb["Notes"]["B1"].value,"Note")
