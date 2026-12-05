@@ -129,8 +129,12 @@ def reference_email(case, name, package_id, acquisitions, investigator, package,
         raise ValueError("No acquisitions in reference email")
     subject = f"{case} - {name}"
     ids = ", ".join(f"ACQ-{n:03d}" for n,_ in acquisitions)
+    numbers = sorted(n for n, _ in acquisitions)
+    subject_ids = f"ACQ-{numbers[0]:03d}"
+    if len(numbers) > 1:
+        subject_ids += f" … ACQ-{numbers[-1]:03d}"
     lines = [
-        f"Subject: Digital Preservation | Preparation {package_id} | Case {case} | {ids}",
+        f"Subject: Digital Preservation | Case {case} | {subject_ids}",
         "",
         f"Case Number: {case}",
         f"Case Name: {name}",
