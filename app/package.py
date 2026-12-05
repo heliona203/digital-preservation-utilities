@@ -116,7 +116,7 @@ def build_batch(output, case, name, acquisitions, investigator, package_id, *,
     }
     with TemporaryDirectory() as temp:
         root = Path(temp) / subject
-        prep = root / "00_Shared" / "Preparation" / package_id
+        prep = root / "00_Shared" / package_id
         prep.mkdir(parents=True)
         (prep / "Package_Information.txt").write_text(
             "\n".join([f"Package ID: {package_id}",

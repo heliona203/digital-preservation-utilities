@@ -23,7 +23,7 @@ def prepare_dummy_zip(path, package_number, acquisition_number):
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
         archive.writestr(SUBJECT + "/", "")
         archive.writestr(
-            f"{SUBJECT}/00_Shared/Preparation/PKG-{package_number:03d}/Package_Information.txt",
+            f"{SUBJECT}/00_Shared/PKG-{package_number:03d}/Package_Information.txt",
             f"Dummy package {package_number}"
         )
         prefix = f"{SUBJECT}/ACQ-{acquisition_number:03d} - example.org/"
