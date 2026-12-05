@@ -30,7 +30,6 @@
     $installed = @(Get-ItemProperty -Path $reg -ErrorAction SilentlyContinue)
     $out += Resolve-Version 'Chrome' @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "$pf86\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") '^Google Chrome$'
     $out += Resolve-Version 'OBS Studio' @("$env:ProgramFiles\obs-studio\bin\64bit\obs64.exe", "$pf86\obs-studio\bin\64bit\obs64.exe") '^OBS Studio'
-    $out += Resolve-Version 'Wireshark' @("$env:ProgramFiles\Wireshark\Wireshark.exe", "$pf86\Wireshark\Wireshark.exe") '^Wireshark'
     $out += Resolve-Version 'Excel' @("$env:ProgramFiles\Microsoft Office\root\Office16\EXCEL.EXE", "$pf86\Microsoft Office\root\Office16\EXCEL.EXE") '^Microsoft Excel'
     # Prefer the running desktop executable, then standard and registered install locations.
     # Never launch Hunchly or execute uninstall commands.
@@ -80,7 +79,6 @@
       }
       if (@($extensions.Version | Sort-Object -Unique).Count -gt 1) { $out += 'Multiple Hunchly extension versions found; confirm which Chrome profile/version was used.' }
     } else { $out += 'Hunchly Chrome Extension : NOT DETECTED' }
-    $out += Resolve-Version 'Npcap' @("$env:SystemRoot\System32\drivers\npcap.sys") '^Npcap(?:\s|$)'
     $out += 'Network configuration:'
     $out += (Get-NetIPConfiguration | Out-String)
     $out += 'If a tool used for acquisition is NOT DETECTED, manually confirm and record its version. Unused tools require no follow-up.'
