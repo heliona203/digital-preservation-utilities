@@ -1,0 +1,14 @@
+# Run when actual collection starts and ends (at the time of the event).
+& {
+  $ErrorActionPreference = 'Stop'
+  $root = (Get-Item -LiteralPath (Read-Host 'Extracted acquisition directory').Trim().Trim('"')).FullName
+  $phase = (Read-Host 'Start or End').Trim()
+  if ($phase -cnotin @('Start','End')) { throw 'Enter Start or End' }
+  $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ')
+  $log = Join-Path $root "06_Acquisition_Logs\Acquisition_$($phase)_$stamp.txt"
+  @("UTC: $([DateTime]::UtcNow.ToString('o'))", "Computer: $env:COMPUTERNAME",
+    "Event: Acquisition $phase", "Note: workstation time, not independently certified") |
+    Out-File -LiteralPath $log -Encoding UTF8 -NoClobber
+  Get-Content -LiteralPath $log
+  Write-Host "Saved acquisition time: $log"
+}
