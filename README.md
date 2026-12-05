@@ -8,3 +8,6 @@ On the preservation laptop use the independently reviewed fixed procedures in co
 After collection, finalize evidence and logs, generate the manifest using native PowerShell, send its hash to the custodian, manually transfer the package and verify at destination. The editable workbook and preparation records are outside the evidence manifest scope; retain them separately and document corrections. No timestamp authority or OpenSSL required.
 
 The application never executes PowerShell, hashes evidence, accesses target websites or transfers evidence. Git metadata is descriptive, not proof of execution. Hash matching does not establish original authenticity or actual download provenance. Review and test before client use. See docs/VALIDATION.md.
+
+## Excel template
+Review `templates/Acquisition_Session_Record.xlsx` directly in Excel. The utility loads this file and populates only the explicitly mapped blank preparation cells in `app/workbook_builder.py`. The original template remains unchanged. Review layout changes together with the cell map and tests.
