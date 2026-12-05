@@ -36,6 +36,16 @@ def validate_url(url):
     except (ValueError, UnicodeError) as exc:
         raise ValueError("Enter a valid HTTP(S) target URL") from exc
 
+def acquisition_folder(number, url):
+    """Stable ID plus readable URL label; query/fragment stay in the workbook."""
+    validate_url(url)
+    parts = urlsplit(url)
+    label = (parts.hostname or "") + (f":{parts.port}" if parts.port else "") + parts.path
+    label = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", label).strip(" ._")
+    # Bound UTF-16 units conservatively, including non-BMP characters.
+    label = label.encode("utf-16-le")[:100].decode("utf-16-le", errors="ignore").rstrip(" .")
+    return safe_name(f"ACQ-{number:03d} - {label or 'target'}")
+
 def git_info():
     try:
         def run(*args):
@@ -113,10 +123,10 @@ def build_batch(output, case, name, acquisitions, investigator, package_id, *,
                        f"Case Number: {case}", f"Case Name: {name}",
                        f"Preparation UTC: {common['Preparation UTC']}",
                        f"Acquisitions: {', '.join(f'ACQ-{n:03d}' for n, _ in acquisitions)}",
-                       *[f"ACQ-{n:03d}: {url}" for n, url in acquisitions]]) + "\n",
+                       *[f"{acquisition_folder(n, url)}: {url}" for n, url in acquisitions]]) + "\n",
             encoding="utf-8")
         for number, url in acquisitions:
-            acq = root / f"ACQ-{number:03d}"
+            acq = root / acquisition_folder(number, url)
             for folder in FOLDERS:
                 (acq / folder).mkdir(parents=True, exist_ok=True)
             fields = dict(common, **{"Acquisition ID": f"{number:03d}", "Target URL": url})

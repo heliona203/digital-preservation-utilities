@@ -26,7 +26,7 @@ def prepare_dummy_zip(path, package_number, acquisition_number):
             f"{SUBJECT}/00_Shared/Preparation/PKG-{package_number:03d}/Package_Information.txt",
             f"Dummy package {package_number}"
         )
-        prefix = f"{SUBJECT}/ACQ-{acquisition_number:03d}/"
+        prefix = f"{SUBJECT}/ACQ-{acquisition_number:03d} - example.org/"
         for folder in FOLDERS:
             archive.writestr(prefix + folder + "/", "")
         archive.writestr(prefix + "00_Preparation/SOP_v1.4.md", "dummy test SOP")
@@ -87,7 +87,7 @@ class WindowsWorkflowTests(unittest.TestCase):
             first = run_ps(render_command(extractor, "02_extract_zip.txt",
                                           SUBJECT, zip_path.name, first_hash))
             self.assertEqual(first.returncode, 0, first.stdout + "\n" + first.stderr)
-            first_evidence = case_root / "ACQ-001" / "01_Hunchly" / "capture.txt"
+            first_evidence = case_root / "ACQ-001 - example.org" / "01_Hunchly" / "capture.txt"
             self.assertEqual(first_evidence.read_text(), "evidence for 1")
 
             # Reuse the ZIP leafname without overwriting the earlier original package.
@@ -100,7 +100,7 @@ class WindowsWorkflowTests(unittest.TestCase):
             second = run_ps(second_script)
             self.assertEqual(second.returncode, 0, second.stdout + "\n" + second.stderr)
             self.assertEqual(first_evidence.read_text(), "evidence for 1")
-            self.assertTrue((case_root / "ACQ-002" / "01_Hunchly" / "capture.txt").is_file())
+            self.assertTrue((case_root / "ACQ-002 - example.org" / "01_Hunchly" / "capture.txt").is_file())
 
             # Reapplying the same batch must fail without altering earlier evidence.
             collision = run_ps(second_script)
@@ -123,7 +123,7 @@ class WindowsWorkflowTests(unittest.TestCase):
             )
             sealed = run_ps(manifest_command, reader=response)
             self.assertEqual(sealed.returncode, 0, sealed.stdout + "\n" + sealed.stderr)
-            acquisition = case_root / "ACQ-001"
+            acquisition = case_root / "ACQ-001 - example.org"
             manifest = acquisition / "07_Integrity_Verification" / "SHA256_Manifest.csv"
             refs = acquisition / "06_Acquisition_Logs" / "Session_References.csv"
             self.assertTrue(manifest.is_file())
@@ -139,7 +139,7 @@ class WindowsWorkflowTests(unittest.TestCase):
             transferred = Path(temporary) / "Transferred"
             destination_subject = transferred / SUBJECT
             shutil.copytree(case_root, destination_subject)
-            destination_acq = destination_subject / "ACQ-001"
+            destination_acq = destination_subject / "ACQ-001 - example.org"
             verify_template = (ROOT / "command_templates" / "05_verify_evidence.txt").read_text(encoding="utf-8")
             folder_literal = str(destination_acq).replace("'", "''")
             verify_reader = (
