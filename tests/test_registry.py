@@ -64,14 +64,15 @@ class Tests(unittest.TestCase):
             self.assertEqual(list(Path(tmp).iterdir()), [path])
             with ZipFile(path) as archive:
                 self.assertIn("01_Hunchly/",archive.namelist())
+                self.assertNotIn("03_Network_Capture/",archive.namelist())
                 self.assertEqual(len([p for p in archive.namelist() if p.startswith("00_Preparation/SOP_v")]),1)
                 workbook=load_workbook(io.BytesIO(archive.read("06_Acquisition_Logs/Acquisition_Session_Record.xlsx")))
                 labels=[workbook["Session Information"].cell(i,1).value for i in range(2,2+len(FIELDS))]
                 self.assertEqual(labels,list(FIELDS))
                 values=" ".join(str(c.value) for ws in workbook for row in ws for c in row if c.value is not None)
-                for forbidden in ("Target Description","Collection Scope","Planned date"):
+                for forbidden in ("Target Description","Collection Scope","Planned date","Wireshark","Npcap","network capture"):
                     self.assertNotIn(forbidden,values)
-                self.assertEqual(workbook["Session Information"]["B7"].value,"1.2")
+                self.assertEqual(workbook["Session Information"]["B7"].value,"1.3")
                 instructions=archive.read("00_Preparation/Collection_Instructions.txt").decode()
                 for forbidden in ("Description","Scope","Planned date"):
                     self.assertNotIn(forbidden,instructions)
