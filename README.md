@@ -1,19 +1,10 @@
-# Digital Preservation Utilities v1.0
-Windows-oriented administrative helper. One logical target per acquisition session. No network requests or cryptographic operations are performed by Python.
+# Digital Preservation Utilities 2.0
+Run this administrative application on the regular work computer only. Install Python 3.10+ and run `python -m pip install -r requirements.txt`, then launch.cmd. No Python is required on the acquisition laptop.
 
-## Setup
-- Install Python 3.10+ with Tkinter, Excel, and OpenSSL available on PATH. Windows PowerShell and curl.exe are used manually.
-- Run `python utility.py` or double-click `launch.cmd`.
-- Obtain and authenticate FreeTSA certificates from https://freetsa.org/index_en.php (https://freetsa.org/files/cacert.pem and https://freetsa.org/files/tsa.crt). Verify fingerprints using a trusted source; retain the applicable certificates and validation information. Copy both into each session's 07_Integrity_Verification before verification.
-- Confirm firm approval of FreeTSA and evidence storage. FreeTSA is an external service, not proof of content authenticity or guaranteed legal acceptance.
+Confirm a case, prepare a ZIP, calculate its SHA-256 manually using the displayed native PowerShell command, upload to approved pCloud storage, and send the reference hash through company Outlook (preferably to a separate custodian). Keep operational data outside this public repository.
 
-## Workflow
-1. Initialize a new session. Complete the Excel record manually. Follow the checklist; save exports in their designated folders. Close Outlook before capture. Do not collect TLS secrets. Sanitized HAR may still contain sensitive information.
-2. Generate start/end clock logs using the helper. Inspect outputs for actual synchronization and errors.
-3. Finalize evidence and technical logs, close files, and review scope and quality. The editable session workbook is deliberately excluded from the manifest; retain it and document corrections. Temporary Excel lock files are excluded. Do not use junctions/symlinks in evidence folders.
-4. Copy and execute each generated command individually in PowerShell. Inspect results and stop on any failure. Do not rerun over existing integrity artifacts; retain failed attempts and document retries in a separate location. The helper does not execute or validate commands.
-5. Generate manifest, request, submit, inspect and verify. Confirm BOTH OpenSSL checks pass. The timestamp binds the manifest digest, not the truth of the captured content. Preserve the request, response, certificates, verification output and relevant certificate status/policy records.
-6. Transfer the complete package to approved storage, select the destination session folder in the helper, run hash comparison, and verify timestamp again (use a separate working location for new verification logs; do not overwrite originals). Hash comparison checks listed files, not unexpected additions. Document transfer and custody in Excel and retain prior versions/corrections. Keep originals and backups per policy.
+On the preservation laptop use the independently reviewed fixed procedures in command_templates, obtained from the approved commit before collection. Verify the ZIP before extraction; inspect the archive and scan with Defender; confirm all evidence directories are empty. Retain the original ZIP and verification log. Close transfer interfaces before acquisition. Use established collection tools; no TLS secrets. Sanitized HAR may still contain sensitive information.
 
-## Validation before client use
-Test with dummy files, including paths with spaces and apostrophes, a deliberately altered file, missing file, invalid TSA response, and existing session folder. Confirm the GUI, PowerShell commands, timestamp certificate trust and capture tools on your actual Windows workstation. This starter repository has not been end-to-end tested on Windows or against live FreeTSA. No claim of forensic certification or legal admissibility is made.
+After collection, finalize evidence and logs, generate the manifest using native PowerShell, send its hash to the custodian, manually transfer the package and verify at destination. The editable workbook and preparation records are outside the evidence manifest scope; retain them separately and document corrections. No timestamp authority or OpenSSL required.
+
+The application never executes PowerShell, hashes evidence, accesses target websites or transfers evidence. Git metadata is descriptive, not proof of execution. Hash matching does not establish original authenticity or actual download provenance. Review and test before client use. See docs/VALIDATION.md.

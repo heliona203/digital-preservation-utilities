@@ -1,2 +1,13 @@
 __pycache__/
 *.pyc
+.venv/
+*.db
+*.sqlite*
+*.zip
+*.xlsx
+!templates/Acquisition_Session_Record.xlsx
+.env
+/output/
+/packages/
+/logs/
+/backups/

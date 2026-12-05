@@ -1,0 +1,14 @@
+# Read-only system queries; record collection application versions manually.
+& {
+    $ErrorActionPreference = 'Stop'
+    $root = Read-Host 'Session directory'
+    $log = Join-Path $root '06_Acquisition_Logs\Environment.txt'
+    & {
+        [DateTime]::UtcNow.ToString('o')
+        $env:COMPUTERNAME
+        Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber
+        Get-TimeZone
+        $PSVersionTable
+        Get-NetIPConfiguration
+    } | Out-File -LiteralPath $log -NoClobber -Encoding utf8
+}

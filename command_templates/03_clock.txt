@@ -1,0 +1,21 @@
+# Run before and after collection; this does not change the clock.
+& {
+    $ErrorActionPreference = 'Stop'
+    $root = Read-Host 'Session directory'
+    $phase = Read-Host 'Start or End'
+    if ($phase -notin @('Start','End')) { throw 'Invalid phase' }
+    $log = Join-Path $root "06_Acquisition_Logs\Clock_Sync_$phase.txt"
+    if (Test-Path -LiteralPath $log) { throw 'Log exists' }
+    & {
+        [DateTime]::UtcNow.ToString('o')
+        Get-TimeZone
+        w32tm /query /status /verbose
+        "Status exit: $LASTEXITCODE"
+        w32tm /query /source
+        "Source exit: $LASTEXITCODE"
+        w32tm /stripchart /computer:time.nist.gov /dataonly /samples:5
+        "Comparison exit: $LASTEXITCODE"
+    } 2>&1 | Out-File -LiteralPath $log -NoClobber -Encoding utf8
+    Get-Content -LiteralPath $log
+    # Inspect synchronization and exit codes; a log alone is not a pass.
+}
