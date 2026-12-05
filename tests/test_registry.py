@@ -67,7 +67,7 @@ class Tests(unittest.TestCase):
             with ZipFile(path) as archive:
                 prefix="001 - Example/"
                 names=set(archive.namelist())
-                self.assertIn(prefix+"00_Shared/Preparation/PKG-001/Package_Information.txt",names)
+                self.assertIn(prefix+"00_Shared/PKG-001/Package_Information.txt",names)
                 self.assertIn(prefix+"ACQ-001 - example.org_path/01_Hunchly/",names)
                 self.assertIn(prefix+"ACQ-002 - www.example.com/01_Hunchly/",names)
                 self.assertNotIn(prefix+"ACQ-003 - new.example.org/01_Hunchly/",names)
