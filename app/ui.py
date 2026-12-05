@@ -12,6 +12,7 @@ from app.config import load_config
 from app.database import Registry
 from app.package import build, safe_name, validate_url
 from app.sop import highest_released_sop
+from app.transfer import hash_command, normalize_hash, package_sop, reference_email
 
 class AdminWindow(QMainWindow):
     def __init__(self, registry=None, config=None):
@@ -19,7 +20,7 @@ class AdminWindow(QMainWindow):
         self.registry = registry or Registry(Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DigitalPreservationAdmin" / "registry.sqlite3")
         self.config = config if config is not None else load_config()
         self.setWindowTitle("Digital Preservation Utilities — Administrative preparation")
-        self.resize(1000,780)
+        self.resize(1000,900)
         self.setStyleSheet("QGroupBox { font-weight: bold; margin-top: 10px; } QGroupBox::title { subcontrol-origin: margin; } QPushButton { padding: 6px 12px; } QLineEdit, QComboBox { padding: 5px; }")
         center = QWidget()
         layout = QVBoxLayout(center)
@@ -77,22 +78,36 @@ class AdminWindow(QMainWindow):
         status_button.clicked.connect(self.update_status)
         history_layout.addWidget(status_button)
         layout.addWidget(history_box,1)
-        output_box = QGroupBox("Preparation instructions")
+        output_box = QGroupBox("After preparing ZIP — complete these steps")
         output_layout = QVBoxLayout(output_box)
         self.instructions = QPlainTextEdit()
         self.instructions.setReadOnly(True)
+        self.instructions.setMaximumHeight(100)
+        self.instructions.setPlaceholderText("Prepare a ZIP to begin.")
         output_layout.addWidget(self.instructions)
-        copy_row = QHBoxLayout()
+        self.transfer_context = None
         self.last_hash = ""
-        self.last_mail = ""
-        self.copy_hash_button = QPushButton("Copy PowerShell command")
+        output_layout.addWidget(QLabel("1. Copy command, open Windows PowerShell, paste and press Enter."))
+        self.copy_hash_button = QPushButton("Copy PowerShell hashing command")
         self.copy_hash_button.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.last_hash))
-        self.copy_mail_button = QPushButton("Copy Outlook reference")
-        self.copy_mail_button.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.last_mail))
-        for button in (self.copy_hash_button,self.copy_mail_button):
-            button.setEnabled(False)
-            copy_row.addWidget(button)
-        output_layout.addLayout(copy_row)
+        output_layout.addWidget(self.copy_hash_button)
+        output_layout.addWidget(QLabel("2. Paste the returned SHA-256 (64 hexadecimal characters)."))
+        self.digest = QLineEdit()
+        self.digest.setPlaceholderText("Paste PowerShell hash here")
+        self.digest.textChanged.connect(self.validate_digest)
+        output_layout.addWidget(self.digest)
+        self.digest_status = QLabel("Format check only — the utility does not calculate or verify the hash.")
+        output_layout.addWidget(self.digest_status)
+        output_layout.addWidget(QLabel("3. Copy reference email; paste subject and body into Outlook and send to custodian."))
+        self.copy_mail_button = QPushButton("Copy complete Outlook email")
+        self.copy_mail_button.clicked.connect(self.copy_email)
+        output_layout.addWidget(self.copy_mail_button)
+        transfer = QLabel("4. Upload only the exact hashed ZIP to approved pCloud storage. On the dedicated laptop, independently verify the reference hash before extraction, inspect and scan the archive, then follow the packaged SOP.")
+        transfer.setWordWrap(True)
+        output_layout.addWidget(transfer)
+        self.copy_hash_button.setEnabled(False)
+        self.copy_mail_button.setEnabled(False)
+        self.digest.setEnabled(False)
         layout.addWidget(output_box)
         self.reload_cases(self.registry.get("last_case",""))
 
@@ -146,6 +161,26 @@ class AdminWindow(QMainWindow):
                     self.history.setItem(row,col,item)
         self.history.setSortingEnabled(True)
 
+    def validate_digest(self, *_):
+        try:
+            normalize_hash(self.digest.text())
+            valid = self.transfer_context is not None
+        except ValueError:
+            valid = False
+        self.copy_mail_button.setEnabled(valid)
+        self.digest_status.setText("Valid format only — hash correctness is not verified." if valid else
+            "Paste exactly 64 hexadecimal characters; no hash is calculated here.")
+
+    def copy_email(self):
+        if self.transfer_context is None:
+            return
+        try:
+            email = reference_email(*self.transfer_context, self.digest.text())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Invalid hash", str(exc))
+            return
+        QGuiApplication.clipboard().setText(email)
+
     def prepare(self):
         selected = self.selected_case()
         if selected is None:
@@ -155,6 +190,13 @@ class AdminWindow(QMainWindow):
         url = self.url.text().strip()
         destination = self.destination.text().strip()
         investigator = self.investigator.text().strip()
+        self.transfer_context = None
+        self.last_hash = ""
+        self.digest.clear()
+        self.digest.setEnabled(False)
+        self.copy_hash_button.setEnabled(False)
+        self.copy_mail_button.setEnabled(False)
+        self.instructions.clear()
         number = None
         try:
             if not destination: raise ValueError("Choose the output folder")
@@ -166,12 +208,11 @@ class AdminWindow(QMainWindow):
             self.registry.status(case,number,"Prepared",str(package))
             self.registry.set("last_case",f"{case} — {name}")
             self.registry.set("output",destination)
-            quoted = str(package).replace("'","''")
-            self.last_hash = f"Get-FileHash -Algorithm SHA256 -LiteralPath '{quoted}'"
-            self.last_mail = f"Case {case}; Acquisition {number:03d}; ZIP {package.name}; SHA-256: [paste result]"
-            self.instructions.setPlainText(f"ZIP: {package}\n\n{self.last_hash}\n\nOutlook: {self.last_mail}")
+            self.transfer_context = (case,name,number,url,investigator,package,package_sop(package))
+            self.last_hash = hash_command(package)
+            self.instructions.setPlainText(f"ZIP: {package}\nIntended case folder: {case} - {name}\nFollow steps 1–4 below.")
             self.copy_hash_button.setEnabled(True)
-            self.copy_mail_button.setEnabled(True)
+            self.digest.setEnabled(True)
             self.refresh_history()
         except Exception as exc:
             if number is not None:

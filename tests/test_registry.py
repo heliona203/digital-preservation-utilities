@@ -59,6 +59,9 @@ class Tests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             instant=datetime(2026,12,4,tzinfo=timezone.utc)
             path=build(tmp,"001","Example",1,"https://example.org/path","Example Investigator",prepared_at=instant)
+            self.assertEqual(path.parent, Path(tmp).resolve())
+            self.assertTrue(path.name.startswith('001 - 001 - example.org - '))
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
             with ZipFile(path) as archive:
                 self.assertIn("01_Hunchly/",archive.namelist())
                 self.assertEqual(len([p for p in archive.namelist() if p.startswith("00_Preparation/SOP_v")]),1)
@@ -68,7 +71,7 @@ class Tests(unittest.TestCase):
                 values=" ".join(str(c.value) for ws in workbook for row in ws for c in row if c.value is not None)
                 for forbidden in ("Target Description","Collection Scope","Planned date"):
                     self.assertNotIn(forbidden,values)
-                self.assertEqual(workbook["Session Information"]["B7"].value,"1.0")
+                self.assertEqual(workbook["Session Information"]["B7"].value,"1.1")
                 instructions=archive.read("00_Preparation/Collection_Instructions.txt").decode()
                 for forbidden in ("Description","Scope","Planned date"):
                     self.assertNotIn(forbidden,instructions)
