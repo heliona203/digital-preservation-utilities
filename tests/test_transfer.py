@@ -34,6 +34,19 @@ class TransferTests(unittest.TestCase):
             content=(Path(__file__).resolve().parents[1]/"command_templates"/filename).read_text(encoding="utf-8")
             self.assertIn(render_command(content,filename,"001 - Example","001 - Example.zip","a"*64),email)
 
+    def test_compact_subject(self):
+        for entries, suffix in (
+            ([(1, "https://example.org")], "ACQ-001"),
+            ([(1, "https://example.org"), (26, "https://example.net")], "ACQ-001 … ACQ-026"),
+            ([(26, "https://example.net"), (1, "https://example.org")], "ACQ-001 … ACQ-026"),
+        ):
+            email = reference_email("192", "Example", "PKG-002", entries,
+                                    "Investigator", Path("192 - Example.zip"), "1.4", "a"*64)
+            self.assertEqual(email.splitlines()[0],
+                             "Subject: Digital Preservation | Case 192 | " + suffix)
+            self.assertIn("Preparation Package ID: PKG-002", email)
+            self.assertIn("Acquisition IDs: " + ", ".join(f"ACQ-{n:03d}" for n, _ in entries), email)
+
     def test_defaults_and_prepared_hash(self):
         zipScript=Path("command_templates/01_verify_zip.txt").read_text(encoding="utf-8")
         rendered=render_command(zipScript,"01_verify_zip.txt","001 - O'Brien",
