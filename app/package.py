@@ -5,7 +5,6 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 import re
 import subprocess
-from shutil import copy2
 from urllib.parse import urlsplit
 from openpyxl import load_workbook
 from app.sop import highest_released_sop
@@ -68,8 +67,6 @@ def populate_workbook(template, destination, fields):
             cell.data_type = "s"
         if "Technical Environment" in book.sheetnames or "Notes and Custody" in book.sheetnames:
             raise ValueError("The v2 workbook template was not updated")
-        if book["Procedural Checklist"]["A2"].value != "Record start clock status and inspect results":
-            raise ValueError("Checklist must begin with the session clock procedure")
         book.save(destination)
     finally:
         book.close()
@@ -93,7 +90,7 @@ def build_batch(output, case, name, acquisitions, investigator, package_id, *,
     output = Path(output).resolve()
     if output == ROOT or ROOT in output.parents:
         raise ValueError("Keep operational output outside the public repository")
-    version, sop = highest_released_sop() if sop_dir is None else highest_released_sop(sop_dir)
+    version, _ = highest_released_sop() if sop_dir is None else highest_released_sop(sop_dir)
     if not Path(template).is_file():
         raise FileNotFoundError(f"Standalone Excel template missing: {template}")
     now = prepared_at or datetime.now(timezone.utc)
@@ -116,7 +113,6 @@ def build_batch(output, case, name, acquisitions, investigator, package_id, *,
         root = Path(temp) / subject
         prep = root / "00_Shared" / package_id
         prep.mkdir(parents=True)
-        copy2(sop, prep / sop.name)
         (prep / "Package_Information.txt").write_text(
             "\n".join([f"Package ID: {package_id}",
                        f"Case Number: {case}", f"Case Name: {name}",
