@@ -52,7 +52,7 @@
         }
         $parts = $entryName.TrimEnd('/') -split '/'
         if ($parts[0] -cne $subjectName) { throw "Unexpected ZIP subject root: $entryName" }
-        if ($parts.Count -gt 1 -and $parts[1] -ne '00_Shared' -and $parts[1] -notmatch '^ACQ-[0-9]{3,}$') {
+        if ($parts.Count -gt 1 -and $parts[1] -ne '00_Shared' -and $parts[1] -notmatch '^ACQ-[0-9]{3,}( - .+)?) {
           throw "Unexpected ZIP top-level directory: $entryName"
         }
         if ($parts.Count -gt 2 -and $parts[1] -eq '00_Shared' -and $parts[2] -ne 'Preparation') {
@@ -77,6 +77,17 @@
     $otherTop = @(Get-ChildItem -LiteralPath $stage -Force | Where-Object { $_.Name -cne $subjectName })
     if ($otherTop.Count) { throw 'Unexpected stage contents' }
     $targetSubject = Join-Path $downloads $subjectName
+    # IDs, not descriptive suffixes, define acquisition identity.
+    $incomingIds = @{}
+    foreach ($dir in @(Get-ChildItem -LiteralPath $stageSubject -Directory -Force | Where-Object { $_.Name -match '^ACQ-' })) {
+      $id = ($dir.Name -split ' - ', 2)[0]
+      if ($incomingIds.ContainsKey($id)) { throw "Duplicate acquisition ID: $id" }
+      $incomingIds[$id] = $true
+      if (Test-Path -LiteralPath $targetSubject -PathType Container) {
+        $existingIds = @(Get-ChildItem -LiteralPath $targetSubject -Directory -Force | Where-Object { $_.Name -eq $id -or $_.Name.StartsWith($id + ' - ', [StringComparison]::OrdinalIgnoreCase) })
+        if ($existingIds.Count) { throw "Existing acquisition ID collision: $id" }
+      }
+    }
     # Preflight all files before moving anything, including hidden content.
     foreach ($item in @(Get-Item -LiteralPath $stageSubject) + @(Get-ChildItem -LiteralPath $stageSubject -Force -Recurse)) {
       Assert-NoReparse $item
