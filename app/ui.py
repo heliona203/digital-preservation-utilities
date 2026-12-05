@@ -112,7 +112,7 @@ class AdminWindow(QMainWindow):
         self.copy_mail_button = QPushButton("Copy complete Outlook email")
         self.copy_mail_button.clicked.connect(self.copy_email)
         output_layout.addWidget(self.copy_mail_button)
-        transfer = QLabel("4. Upload only the hashed ZIP via pCloud. On the preservation laptop, verify using emailed PowerShell, safely extract into Downloads, and follow the packaged SOP.")
+        transfer = QLabel("4. Upload only the hashed ZIP via pCloud. On the preservation laptop, verify using emailed PowerShell, safely extract into Downloads, and follow the referenced SOP in GitHub.")
         transfer.setWordWrap(True)
         output_layout.addWidget(transfer)
         self.copy_hash_button.setEnabled(False)
