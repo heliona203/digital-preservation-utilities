@@ -57,6 +57,17 @@ class WindowsWorkflowTests(unittest.TestCase):
                     "Join-Path $env:USERPROFILE 'Downloads'",
                     "Join-Path '" + str(home).replace("'", "''") + "' 'Downloads'"
                 )
+                # Get-FileHash is available on regular Windows PowerShell but can be
+                # absent on a restricted CI module path. Test the workflow's logic
+                # through the same .NET SHA256 implementation as a local shim.
+                source = (
+                    "function Get-FileHash { param([string]$LiteralPath, [string]$Algorithm) " +
+                    "$sha=[System.Security.Cryptography.SHA256]::Create(); " +
+                    "try{$fs=[IO.File]::OpenRead($LiteralPath); " +
+                    "try{$h=$sha.ComputeHash($fs)}finally{$fs.Dispose()}; " +
+                    "[pscustomobject]@{Hash=([BitConverter]::ToString($h)-replace '-','')}} " +
+                    "finally{$sha.Dispose()} };\\n"
+                ) + source
                 script.write_text(source, encoding="utf-8")
                 if reader is None:
                     args = [shell, "-NoProfile", "-NonInteractive", "-File", str(script)]
