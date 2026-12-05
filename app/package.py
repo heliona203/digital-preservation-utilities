@@ -16,9 +16,7 @@ FOLDERS = ("00_Preparation", "01_Hunchly", "02_Screen_Recording",
            "04_HTTP_Archive", "05_Native_Files",
            "06_Acquisition_Logs", "07_Integrity_Verification")
 VERSION = "2.5.0"
-FIELDS = ("Case Number", "Case Name", "Acquisition ID", "Target URL",
-          "Investigator", "SOP Version", "Preparation UTC", "Utility Version",
-          "Git Commit", "Git Working Tree Status", "Repository", "Preparation ZIP")
+FIELDS = ("Case Number", "Case Name", "Acquisition ID", "Target URL", "Investigator")
 
 def safe_name(value):
     if not value or value != value.strip() or value.endswith(".") or re.search(r'[<>:"/\\|?*\x00-\x1f]', value):
@@ -118,10 +116,11 @@ def build_batch(output, case, name, acquisitions, investigator, package_id, *,
         root = Path(temp) / subject
         prep = root / "00_Shared" / package_id
         prep.mkdir(parents=True)
+        copy2(sop, prep / sop.name)
         (prep / "Package_Information.txt").write_text(
             "\n".join([f"Package ID: {package_id}",
                        f"Case Number: {case}", f"Case Name: {name}",
-                       f"Preparation UTC: {common['Preparation UTC']}",
+                       *[f"{key}: {value}" for key, value in common.items() if key not in ("Case Number", "Case Name")],
                        f"Acquisitions: {', '.join(f'ACQ-{n:03d}' for n, _ in acquisitions)}",
                        *[f"{acquisition_folder(n, url)}: {url}" for n, url in acquisitions]]) + "\n",
             encoding="utf-8")
@@ -132,10 +131,10 @@ def build_batch(output, case, name, acquisitions, investigator, package_id, *,
             fields = dict(common, **{"Acquisition ID": f"{number:03d}", "Target URL": url})
             populate_workbook(template, acq / "06_Acquisition_Logs" / "Acquisition_Session_Record.xlsx", fields)
             local_prep = acq / "00_Preparation"
-            copy2(sop, local_prep / sop.name)
+            
             (local_prep / "Collection_Instructions.txt").write_text(
                 f"Package ID: {package_id}\n" +
-                "\n".join(f"{key}: {value}" for key, value in fields.items()) + "\n",
+                "\n".join(f"{key}: {value}" for key, value in fields.items() if key in FIELDS) + "\n",
                 encoding="utf-8")
         (prep / "Package_Contents.txt").write_text(
             "\n".join(sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))) + "\n",
