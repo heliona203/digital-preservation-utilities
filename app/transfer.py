@@ -6,9 +6,9 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = (
     ("1. Independently verify the ZIP before extraction", "01_verify_zip.txt",
-     "Run on preservation laptop; enter downloaded ZIP path and SHA-256 from this email. Stop if verification fails."),
+     "Run on preservation laptop; expected ZIP path and reference SHA-256 are prefilled. Stop if verification fails."),
     ("2. Record workstation and software versions", "06_environment.txt",
-     "Run after extraction; enter the extracted acquisition directory. Review NOT DETECTED entries."),
+     "Run after extraction; expected acquisition directory is prefilled. Review NOT DETECTED entries."),
     ("3. Record clock status at start and end", "03_clock.txt",
      "Run with Start before collection and End afterward. Review offsets and any errors."),
     ("4. Record actual acquisition start and end times", "07_acquisition_time.txt",
@@ -16,7 +16,7 @@ COMMANDS = (
     ("5. Finalize SHA-256 manifest", "04_manifest.txt",
      "Close the workbook and evidence files first. Email the MANIFEST hash separately."),
     ("6. Verify transferred evidence at destination", "05_verify_evidence.txt",
-     "Use the MANIFEST reference hash from the separate Outlook email, not the ZIP hash."),
+     "Run on the destination computer only; confirm the displayed path is the transferred copy. Use the MANIFEST reference hash from the separate Outlook email, not the ZIP hash."),
 )
 
 
@@ -54,13 +54,54 @@ def package_commit(path):
     return "Unavailable"
 
 
-def command_sections(template_dir=None):
+
+def powershell_literal(value):
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def render_command(command, filename, case_folder, package_name, digest):
+    is_zip = filename == "01_verify_zip.txt"
+    leaf = package_name if is_zip else Path(package_name).stem
+    kind = "Leaf" if is_zip else "Container"
+    variable = "zip" if is_zip else "root"
+    prompt = "Downloaded ZIP full path" if is_zip else "Extracted acquisition directory"
+    if filename == "05_verify_evidence.txt":
+        prompt = "Destination acquisition directory"
+    prefix = (
+        "  $defaultPath = Join-Path (Join-Path (Join-Path $env:USERPROFILE 'Downloads') "
+        + powershell_literal(case_folder) + ") " + powershell_literal(leaf) + "\n"
+        + f"  if (!(Test-Path -LiteralPath $defaultPath -PathType {kind})) {{\n"
+        + '    Write-Host "Not found: $defaultPath"\n'
+        + f"    $defaultPath = (Read-Host '{prompt}').Trim().Trim('\"')\n"
+        + "  }\n"
+        + f"  if (!(Test-Path -LiteralPath $defaultPath -PathType {kind})) {{ throw 'Specified path not found' }}\n"
+        + '  Write-Host "Using path: $defaultPath"\n'
+        + ("  $zip = $defaultPath" if is_zip else "  $root = (Get-Item -LiteralPath $defaultPath -ErrorAction Stop).FullName")
+    )
+    lines = command.splitlines()
+    matches = [i for i, line in enumerate(lines)
+               if line.strip().startswith("$" + variable + " = ") and "Read-Host" in line]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one path prompt in {filename}")
+    lines[matches[0]] = prefix
+    if is_zip:
+        matches = [i for i, line in enumerate(lines)
+                   if line.strip().startswith("$expected = ") and "Read-Host" in line]
+        if len(matches) != 1:
+            raise ValueError("Expected one ZIP reference hash prompt")
+        lines[matches[0]] = "  $expected = " + powershell_literal(normalize_hash(digest))
+    return "\n".join(lines)
+
+
+def command_sections(template_dir=None, *, case_folder=None, package_name=None, digest=None):
     root = Path(template_dir) if template_dir is not None else ROOT / "command_templates"
     sections = []
     for heading, filename, guidance in COMMANDS:
         command = (root / filename).read_text(encoding="utf-8")
         if not command.strip():
             raise ValueError(f"Empty command template: {filename}")
+        if case_folder is not None:
+            command = render_command(command, filename, case_folder, package_name, digest)
         sections.extend((
             "", "=" * 72, f"{heading} [{filename}]", guidance, "",
             "BEGIN POWERSHELL COMMAND — copy only text between markers",
@@ -90,10 +131,14 @@ def reference_email(case, name, number, url, investigator, package, sop, digest,
         "Independently verify the downloaded ZIP before extraction. Stop on mismatch.",
         "The intended case folder is an organizational label, not a hashed artifact.",
         "",
+        f"Expected ZIP: Downloads\\{case} - {name}\\{Path(package).name}",
+        f"Expected extracted folder: Downloads\\{case} - {name}\\{Path(package).stem}",
+        "Commands use these paths automatically; if missing, they prompt for the full path.",
+        "",
         "OPERATING PROCEDURE",
-        "1. Download the original preparation ZIP from approved storage.",
+        "1. Download the original preparation ZIP into the case folder under Downloads.",
         "2. Run emailed ZIP verification; retain its saved log.",
-        "3. Scan with Defender; extract to a new acquisition directory.",
+        "3. Scan with Defender; extract beside the ZIP into a folder with the ZIP basename (without .zip).",
         "4. Briefly visually review extracted administrative files and empty evidence folders.",
         "5. Run environment and initial clock commands; review any exceptions.",
         "6. Close Outlook/pCloud before evidence collection and retain this email offline.",
@@ -106,4 +151,4 @@ def reference_email(case, name, number, url, investigator, package, sop, digest,
         "Independently review these templates against the approved repository revision before client use.",
         "Logs are editable administrative records, not independent timestamp certificates.",
     ]
-    return "\n".join(lines) + "\n" + command_sections(template_dir)
+    return "\n".join(lines) + "\n" + command_sections(template_dir, case_folder=f"{case} - {name}", package_name=Path(package).name, digest=digest)
