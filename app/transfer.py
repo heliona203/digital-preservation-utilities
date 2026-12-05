@@ -33,7 +33,7 @@ def powershell_literal(value):
 def package_sop(path):
     with ZipFile(path) as archive:
         names = [n for n in archive.namelist()
-                 if re.fullmatch(r"[^/]+/ACQ-\d+/00_Preparation/SOP_v\d+(?:\.\d+)*\.md", n)]
+                 if re.fullmatch(r"[^/]+/ACQ-\d+(?: - [^/]+)?/00_Preparation/SOP_v\d+(?:\.\d+)*\.md", n)]
     if not names:
         raise ValueError("Expected packaged SOP in an acquisition")
     versions = {n.split("SOP_v",1)[1][:-3] for n in names}
@@ -45,7 +45,7 @@ def package_commit(path):
     try:
         with ZipFile(path) as archive:
             name = next(n for n in archive.namelist()
-                        if re.fullmatch(r"[^/]+/ACQ-\d+/00_Preparation/Collection_Instructions\.txt", n))
+                        if re.fullmatch(r"[^/]+/ACQ-\d+(?: - [^/]+)?/00_Preparation/Collection_Instructions\.txt", n))
             data = archive.read(name).decode("utf-8")
         for line in data.splitlines():
             if line.startswith("Git Commit: "):
@@ -99,7 +99,10 @@ def render_command(command, filename, case_folder, package_name, digest):
                   "  if ($acqNumber -notmatch '^(?:ACQ-)?[0-9]{1,9}$') { throw 'Invalid acquisition number' }\n" +
                   "  $acqNumber = [int]($acqNumber -replace '^ACQ-', '')\n" +
                   "  if ($acqNumber -le 0) { throw 'Invalid acquisition number' }\n" +
-                  "  $defaultPath = Join-Path $defaultSubject ('ACQ-{0:D3}' -f $acqNumber)\n" +
+                  "  $id = 'ACQ-{0:D3}' -f $acqNumber\n" +
+                  "  $matches = @(Get-ChildItem -LiteralPath $defaultSubject -Directory -Force | Where-Object { $_.Name -eq $id -or $_.Name.StartsWith($id + ' - ', [StringComparison]::OrdinalIgnoreCase) })\n" +
+                  "  if ($matches.Count -gt 1) { throw 'Ambiguous acquisition ID; investigate duplicate folders' }\n" +
+                  "  $defaultPath = if ($matches.Count -eq 1) { $matches[0].FullName } else { Join-Path $defaultSubject $id }\n" +
                   "  if (!(Test-Path -LiteralPath $defaultPath -PathType Container)) {\n" +
                   '    Write-Host "Not found: $defaultPath"\n' +
                   "    $defaultPath = (Read-Host 'Acquisition folder full path').Trim().Trim([char]34)\n" +
