@@ -42,160 +42,20 @@
         if ([IO.Path]::GetFileName($candidate) -match '^Hunchly(?: Desktop)?\.exe$') { $hunchlyPaths += $candidate }
       }
     }
-    # Include versioned installation roots and the nested dashboard executable.
-    foreach ($base in @($env:ProgramFiles, $pf86, "$env:LOCALAPPDATA\Programs", $env:LOCALAPPDATA) | Select-Object -Unique) {
+    # Check versioned installation roots and the nested dashboard executable.
+    foreach ($base in @($env:ProgramFiles, $pf86, "$env:LOCALAPPDATA\Programs", $env:LOCALAPPDATA)) {
       if (!$base -or !(Test-Path -LiteralPath $base -PathType Container)) { continue }
       $hunchlyDirs += Join-Path $base 'Hunchly 2'
-      $hunchlyDirs += @(Get-ChildItem -LiteralPath $base -Directory -Filter 'Hunchly*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^Hunchly(?: Desktop)?(?:\s+\d.*)?
+      $hunchlyDirs += @(Get-ChildItem -LiteralPath $base -Directory -Filter 'Hunchly*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^Hunchly(?: Desktop)?(?:\s+\d.*)?$' } | ForEach-Object { $_.FullName })
+    }
+    foreach ($dir in @($hunchlyDirs | Select-Object -Unique)) {
       if (!$dir) { continue }
       $hunchlyPaths += Join-Path $dir 'Hunchly.exe'
       $hunchlyPaths += Join-Path $dir 'Hunchly Desktop.exe'
       $hunchlyPaths += Join-Path $dir 'Dashboard\Hunchly.exe'
       if (Test-Path -LiteralPath $dir -PathType Container) {
-        $hunchlyPaths += @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter 'Hunchly*.exe' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^Hunchly(?: Desktop)?(?:\s+\d+(?:\.\d+)*)?\.exe
-    }
-    $out += Resolve-Version 'Hunchly Desktop' $hunchlyPaths '^Hunchly(?: Desktop)?(?:\s+\d.*)?$'
-    $extensions = @()
-    $profilesRoot = Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'
-    if (Test-Path -LiteralPath $profilesRoot) {
-      foreach ($profile in @(Get-ChildItem -LiteralPath $profilesRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
-        $extRoot = Join-Path $profile.FullName 'Extensions'
-        if (!(Test-Path -LiteralPath $extRoot)) { continue }
-        foreach ($manifest in @(Get-ChildItem -LiteralPath $extRoot -Recurse -Filter manifest.json -File -ErrorAction SilentlyContinue)) {
-          try {
-            $json = Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json
-            $name = $json.name
-            if ($name -match '^__MSG_(.+)__$' -and $json.default_locale) {
-              $key = $Matches[1]
-              $localeFile = Join-Path $manifest.DirectoryName "_locales\$($json.default_locale)\messages.json"
-              if (Test-Path -LiteralPath $localeFile) {
-                $messages = Get-Content -LiteralPath $localeFile -Raw | ConvertFrom-Json
-                $name = $messages.PSObject.Properties[$key].Value.message
-              }
-            }
-            if ($name -match '(?i)hunchly' -and $json.version) {
-              $extensions += [PSCustomObject]@{ Version = $json.version; Source = $manifest.FullName }
-            }
-          } catch { continue }
-        }
+        $hunchlyPaths += @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter 'Hunchly*.exe' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^Hunchly(?: Desktop)?(?:\s+\d+(?:\.\d+)*)?\.exe$' } | ForEach-Object { $_.FullName })
       }
-    }
-    if ($extensions.Count) {
-      foreach ($group in @($extensions | Group-Object Version)) {
-        $out += "Hunchly Chrome Extension : $($group.Name) | source: $(($group.Group.Source | Sort-Object -Unique) -join '; ')"
-      }
-      if (@($extensions.Version | Sort-Object -Unique).Count -gt 1) { $out += 'Multiple Hunchly extension versions found; confirm which Chrome profile/version was used.' }
-    } else { $out += 'Hunchly Chrome Extension : NOT DETECTED' }
-    $out += 'Network configuration:'
-    $out += (Get-NetIPConfiguration | Out-String)
-    $out += 'If a tool used for acquisition is NOT DETECTED, manually confirm and record its version. Unused tools require no follow-up.'
-  } catch { $out += "ERROR: $($_.Exception.Message)" }
-  finally {
-    $out | Out-File -LiteralPath $log -Encoding UTF8 -NoClobber
-    Get-Content -LiteralPath $log
-    Write-Host "Saved environment log: $log"
-  }
-}
- } | ForEach-Object { $_.FullName })
-    }
-    foreach ($dir in @($hunchlyDirs | Select-Object -Unique)) {
-      if (!$dir) { continue }
-      $hunchlyPaths += Join-Path $dir 'Hunchly.exe'
-      $hunchlyPaths += Join-Path $dir 'Hunchly Desktop.exe'
-    }
-    $out += Resolve-Version 'Hunchly Desktop' $hunchlyPaths '^Hunchly(?: Desktop)?(?:\s+\d.*)?$'
-    $extensions = @()
-    $profilesRoot = Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'
-    if (Test-Path -LiteralPath $profilesRoot) {
-      foreach ($profile in @(Get-ChildItem -LiteralPath $profilesRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
-        $extRoot = Join-Path $profile.FullName 'Extensions'
-        if (!(Test-Path -LiteralPath $extRoot)) { continue }
-        foreach ($manifest in @(Get-ChildItem -LiteralPath $extRoot -Recurse -Filter manifest.json -File -ErrorAction SilentlyContinue)) {
-          try {
-            $json = Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json
-            $name = $json.name
-            if ($name -match '^__MSG_(.+)__$' -and $json.default_locale) {
-              $key = $Matches[1]
-              $localeFile = Join-Path $manifest.DirectoryName "_locales\$($json.default_locale)\messages.json"
-              if (Test-Path -LiteralPath $localeFile) {
-                $messages = Get-Content -LiteralPath $localeFile -Raw | ConvertFrom-Json
-                $name = $messages.PSObject.Properties[$key].Value.message
-              }
-            }
-            if ($name -match '(?i)hunchly' -and $json.version) {
-              $extensions += [PSCustomObject]@{ Version = $json.version; Source = $manifest.FullName }
-            }
-          } catch { continue }
-        }
-      }
-    }
-    if ($extensions.Count) {
-      foreach ($group in @($extensions | Group-Object Version)) {
-        $out += "Hunchly Chrome Extension : $($group.Name) | source: $(($group.Group.Source | Sort-Object -Unique) -join '; ')"
-      }
-      if (@($extensions.Version | Sort-Object -Unique).Count -gt 1) { $out += 'Multiple Hunchly extension versions found; confirm which Chrome profile/version was used.' }
-    } else { $out += 'Hunchly Chrome Extension : NOT DETECTED' }
-    $out += 'Network configuration:'
-    $out += (Get-NetIPConfiguration | Out-String)
-    $out += 'If a tool used for acquisition is NOT DETECTED, manually confirm and record its version. Unused tools require no follow-up.'
-  } catch { $out += "ERROR: $($_.Exception.Message)" }
-  finally {
-    $out | Out-File -LiteralPath $log -Encoding UTF8 -NoClobber
-    Get-Content -LiteralPath $log
-    Write-Host "Saved environment log: $log"
-  }
-}
- } | ForEach-Object { $_.FullName })
-      }
-    }
-    $out += Resolve-Version 'Hunchly Desktop' $hunchlyPaths '^Hunchly(?: Desktop)?(?:\s+\d.*)?$'
-    $extensions = @()
-    $profilesRoot = Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'
-    if (Test-Path -LiteralPath $profilesRoot) {
-      foreach ($profile in @(Get-ChildItem -LiteralPath $profilesRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
-        $extRoot = Join-Path $profile.FullName 'Extensions'
-        if (!(Test-Path -LiteralPath $extRoot)) { continue }
-        foreach ($manifest in @(Get-ChildItem -LiteralPath $extRoot -Recurse -Filter manifest.json -File -ErrorAction SilentlyContinue)) {
-          try {
-            $json = Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json
-            $name = $json.name
-            if ($name -match '^__MSG_(.+)__$' -and $json.default_locale) {
-              $key = $Matches[1]
-              $localeFile = Join-Path $manifest.DirectoryName "_locales\$($json.default_locale)\messages.json"
-              if (Test-Path -LiteralPath $localeFile) {
-                $messages = Get-Content -LiteralPath $localeFile -Raw | ConvertFrom-Json
-                $name = $messages.PSObject.Properties[$key].Value.message
-              }
-            }
-            if ($name -match '(?i)hunchly' -and $json.version) {
-              $extensions += [PSCustomObject]@{ Version = $json.version; Source = $manifest.FullName }
-            }
-          } catch { continue }
-        }
-      }
-    }
-    if ($extensions.Count) {
-      foreach ($group in @($extensions | Group-Object Version)) {
-        $out += "Hunchly Chrome Extension : $($group.Name) | source: $(($group.Group.Source | Sort-Object -Unique) -join '; ')"
-      }
-      if (@($extensions.Version | Sort-Object -Unique).Count -gt 1) { $out += 'Multiple Hunchly extension versions found; confirm which Chrome profile/version was used.' }
-    } else { $out += 'Hunchly Chrome Extension : NOT DETECTED' }
-    $out += 'Network configuration:'
-    $out += (Get-NetIPConfiguration | Out-String)
-    $out += 'If a tool used for acquisition is NOT DETECTED, manually confirm and record its version. Unused tools require no follow-up.'
-  } catch { $out += "ERROR: $($_.Exception.Message)" }
-  finally {
-    $out | Out-File -LiteralPath $log -Encoding UTF8 -NoClobber
-    Get-Content -LiteralPath $log
-    Write-Host "Saved environment log: $log"
-  }
-}
- } | ForEach-Object { $_.FullName })
-    }
-    foreach ($dir in @($hunchlyDirs | Select-Object -Unique)) {
-      if (!$dir) { continue }
-      $hunchlyPaths += Join-Path $dir 'Hunchly.exe'
-      $hunchlyPaths += Join-Path $dir 'Hunchly Desktop.exe'
     }
     $out += Resolve-Version 'Hunchly Desktop' $hunchlyPaths '^Hunchly(?: Desktop)?(?:\s+\d.*)?$'
     $extensions = @()
