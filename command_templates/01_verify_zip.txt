@@ -1,14 +1,26 @@
-# Run before extraction. Paste the reference hash from the original email.
+# Independently verify the downloaded ZIP on the preservation workstation, before extraction.
 & {
-    $ErrorActionPreference = 'Stop'
-    $zip = Read-Host 'Downloaded ZIP full path'
-    $expected = (Read-Host 'Expected SHA-256').Trim()
+  $ErrorActionPreference = 'Stop'
+  $zip = (Read-Host 'Downloaded ZIP full path').Trim().Trim('"')
+  $expected = (Read-Host 'Expected SHA-256 from original Outlook email').Trim()
+  $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ')
+  $parent = Split-Path -Parent $zip
+  if (!(Test-Path -LiteralPath $parent -PathType Container)) { $parent = (Get-Location).Path }
+  $log = Join-Path $parent "ZIP_Verification_$stamp.txt"
+  $actual = 'Unavailable'; $result = 'FAIL'; $errorMessage = ''
+  try {
     if ($expected -notmatch '^[0-9a-fA-F]{64}$') { throw 'Invalid reference hash' }
-    $log = "$zip.verification.txt"
-    if (Test-Path -LiteralPath $log) { throw 'Verification log already exists' }
-    $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash
-    $match = $actual -eq $expected
-    @("UTC: $([DateTime]::UtcNow.ToString('o'))","Host: $env:COMPUTERNAME","Path: $zip","Expected: $expected","Actual: $actual","Match: $match") | Out-File -LiteralPath $log -NoClobber -Encoding utf8
+    $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($actual -ne $expected) { throw 'SHA-256 mismatch: do not extract' }
+    $result = 'PASS'
+  } catch { $errorMessage = $_.Exception.Message }
+  finally {
+    @("UTC: $([DateTime]::UtcNow.ToString('o'))", "Computer: $env:COMPUTERNAME",
+      "ZIP: $zip", "Reference SHA-256: $expected", "Calculated SHA-256: $actual",
+      "Result: $result", "Detail: $errorMessage") |
+      Out-File -LiteralPath $log -Encoding UTF8 -NoClobber
     Get-Content -LiteralPath $log
-    if (!$match) { throw 'Mismatch: do not extract' }
+    Write-Host "Saved verification log: $log"
+  }
+  if ($result -ne 'PASS') { throw "ZIP verification failed: $errorMessage" }
 }

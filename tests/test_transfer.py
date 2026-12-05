@@ -1,6 +1,8 @@
 import unittest
 from pathlib import Path
-from app.transfer import normalize_hash, hash_command, reference_email
+from tempfile import TemporaryDirectory
+from app.transfer import normalize_hash, hash_command, reference_email, command_sections, COMMANDS
+
 
 class TransferTests(unittest.TestCase):
     def test_hash_format(self):
@@ -15,10 +17,25 @@ class TransferTests(unittest.TestCase):
         self.assertIn("-LiteralPath", command)
         self.assertTrue(command.endswith(").Hash"))
 
-    def test_email(self):
-        result = reference_email("001","Example",2,"https://example.org","Investigator",
-                                 Path("package.zip"),"1.1","a"*64)
-        self.assertIn("Intended case folder: 001 - Example", result)
-        self.assertIn("SHA-256: " + "A"*64, result)
-        self.assertIn("Preparation Package: package.zip", result)
-        self.assertIn("SOP Version: 1.1", result)
+    def test_email_embeds_full_command_text(self):
+        email = reference_email("001", "Example", 2, "https://example.org",
+                                "Investigator", Path("package.zip"), "1.2", "a"*64)
+        self.assertIn("Intended case folder: 001 - Example", email)
+        self.assertIn("Preparation ZIP SHA-256: " + "A"*64, email)
+        self.assertIn("SOP Version: 1.2", email)
+        self.assertIn("Briefly visually review", email)
+        for heading, filename, guidance in COMMANDS:
+            self.assertIn(filename, email)
+            self.assertIn(heading, email)
+            self.assertIn(guidance, email)
+            content = (Path(__file__).resolve().parents[1] / "command_templates" / filename).read_text(encoding="utf-8")
+            self.assertIn(content.strip(), email)
+        self.assertNotIn("02_inspect_zip.txt", email)
+
+    def test_missing_command_fails_closed(self):
+        with TemporaryDirectory() as tmp:
+            with self.assertRaises(FileNotFoundError):
+                command_sections(tmp)
+
+    def test_no_inventory_inspection_command(self):
+        self.assertNotIn("02_inspect_zip.txt", [name for _, name, _ in COMMANDS])

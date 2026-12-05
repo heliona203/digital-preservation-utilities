@@ -1,14 +1,58 @@
-# Read-only system queries; record collection application versions manually.
+# Read-only system information and automatic application-version detection.
 & {
-    $ErrorActionPreference = 'Stop'
-    $root = Read-Host 'Session directory'
-    $log = Join-Path $root '06_Acquisition_Logs\Environment.txt'
-    & {
-        [DateTime]::UtcNow.ToString('o')
-        $env:COMPUTERNAME
-        Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber
-        Get-TimeZone
-        $PSVersionTable
-        Get-NetIPConfiguration
-    } | Out-File -LiteralPath $log -NoClobber -Encoding utf8
+  $ErrorActionPreference = 'Stop'
+  $root = (Get-Item -LiteralPath (Read-Host 'Extracted acquisition directory').Trim().Trim('"')).FullName
+  $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ')
+  $log = Join-Path $root "06_Acquisition_Logs\Environment_$stamp.txt"
+  $out = @("UTC: $([DateTime]::UtcNow.ToString('o'))", "Computer: $env:COMPUTERNAME")
+  function Version-At($label, $paths) {
+    foreach ($path in $paths) {
+      if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
+        $file = Get-Item -LiteralPath $path
+        return "$label : $($file.VersionInfo.FileVersion) | source: $($file.FullName)"
+      }
+    }
+    return "$label : NOT DETECTED (standard executable paths)"
+  }
+  try {
+    $out += (Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber | Out-String)
+    $out += "Time zone: $((Get-TimeZone).Id)"
+    $out += "PowerShell: $($PSVersionTable.PSVersion)"
+    $pf86 = [Environment]::GetFolderPath('ProgramFilesX86')
+    $out += Version-At 'Chrome' @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "$pf86\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe")
+    $out += Version-At 'OBS Studio' @("$env:ProgramFiles\obs-studio\bin\64bit\obs64.exe", "$pf86\obs-studio\bin\64bit\obs64.exe")
+    $out += Version-At 'Wireshark' @("$env:ProgramFiles\Wireshark\Wireshark.exe", "$pf86\Wireshark\Wireshark.exe")
+    $out += Version-At 'Excel' @("$env:ProgramFiles\Microsoft Office\root\Office16\EXCEL.EXE", "$pf86\Microsoft Office\root\Office16\EXCEL.EXE")
+    $reg = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    $installed = @(Get-ItemProperty -Path $reg -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match 'Hunchly|Npcap|OBS Studio|Wireshark' } | Sort-Object DisplayName,DisplayVersion -Unique)
+    if (!$installed.Count) { $out += 'Relevant installed applications: NOT DETECTED in registry' }
+    foreach ($item in $installed) { $out += "$($item.DisplayName) : $($item.DisplayVersion) | source: uninstall registry" }
+    $out += 'Hunchly Chrome extension:'
+    $found = $false
+    $profilesRoot = Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'
+    if (Test-Path -LiteralPath $profilesRoot) {
+      foreach ($profile in @(Get-ChildItem -LiteralPath $profilesRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
+        $extRoot = Join-Path $profile.FullName 'Extensions'
+        if (!(Test-Path -LiteralPath $extRoot)) { continue }
+        foreach ($manifest in @(Get-ChildItem -LiteralPath $extRoot -Recurse -Filter manifest.json -File -ErrorAction SilentlyContinue)) {
+          try {
+            $raw = Get-Content -LiteralPath $manifest.FullName -Raw
+            if ($raw -notmatch '(?i)hunchly') { continue }
+            $json = $raw | ConvertFrom-Json
+            $out += "Hunchly extension : $($json.version) | source: $($manifest.FullName)"
+            $found = $true
+          } catch { $out += "Hunchly manifest read error: $($_.Exception.Message)" }
+        }
+      }
+    }
+    if (!$found) { $out += 'Hunchly Chrome extension : NOT DETECTED (may use localized manifest name)' }
+    $out += 'Network configuration:'
+    $out += (Get-NetIPConfiguration | Out-String)
+    $out += 'Review NOT DETECTED entries and record exceptions; detection is best effort.'
+  } catch { $out += "ERROR: $($_.Exception.Message)" }
+  finally {
+    $out | Out-File -LiteralPath $log -Encoding UTF8 -NoClobber
+    Get-Content -LiteralPath $log
+    Write-Host "Saved environment log: $log"
+  }
 }
