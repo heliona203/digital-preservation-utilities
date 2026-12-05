@@ -83,8 +83,8 @@ class Tests(unittest.TestCase):
                         self.assertEqual(info["B5"].value,url)
                         self.assertIn("SOP Version: 1.5", archive.read(prefix+"00_Shared/PKG-001/Package_Information.txt").decode("utf-8"))
                         self.assertNotIn(prefix+"00_Shared/PKG-001/SOP_v1.5.md",names)
-                        self.assertEqual(info["A10"].value,"Applicable SESSION IDs (comma-separated)")
-                        self.assertIsNone(info["A16"].value)
+                        self.assertEqual(info["A7"].value,"Applicable SESSION IDs (comma-separated)")
+                        self.assertEqual(info.max_row, 7)
                         self.assertIsNone(info["A17"].value)
                         notes=wb["Notes"]
                         self.assertEqual(notes["G1"].value,"SESSION ID")
