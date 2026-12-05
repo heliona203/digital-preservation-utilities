@@ -1,11 +1,142 @@
-# Run once when beginning and once when ending each preservation work session.
-# Read-only: checks clock status and compares against NIST; never changes the clock.
+# Session-level clock checks AND fresh environment snapshot at every Start.
+# Not a certified timestamp. Works without Python or Excel automation.
 & {
   $ErrorActionPreference = 'Stop'
-  $root = (Get-Item -LiteralPath (Read-Host 'Extracted acquisition directory').Trim().Trim('"') -ErrorAction Stop).FullName
-  if (!(Test-Path -LiteralPath $root -PathType Container)) { throw 'Acquisition directory not found' }
-  $logDir = Join-Path $root '06_Acquisition_Logs'
-  if (!(Test-Path -LiteralPath $logDir -PathType Container)) { throw 'Missing 06_Acquisition_Logs directory' }
+  $subject = (Get-Item -LiteralPath (Read-Host 'Subject folder full path').Trim().Trim('"') -ErrorAction Stop).FullName
+  $shared = Join-Path $subject '00_Shared'
+  if (!(Test-Path -LiteralPath $shared -PathType Container)) { throw 'Missing 00_Shared directory' }
+
+  function Get-EnvironmentSnapshot {
+    $out = @(
+      "UTC: $([DateTime]::UtcNow.ToString('o'))",
+      "Computer: $env:COMPUTERNAME",
+      "Purpose: start-of-session environment snapshot"
+    )
+  function Resolve-Version($label, $paths, $pattern) {
+    foreach ($path in @($paths | Where-Object { $_ } | Select-Object -Unique)) {
+      try {
+        if (!(Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        $file = Get-Item -LiteralPath $path
+        $version = $file.VersionInfo.ProductVersion
+        if (!$version) { $version = $file.VersionInfo.FileVersion }
+        if ($version) { return "$label : $version | source: $($file.FullName)" }
+      } catch { continue }
+    }
+    $matches = @($installed | Where-Object { $_.DisplayName -match $pattern -and $_.DisplayVersion })
+    if ($matches.Count) {
+      return "$label : $($matches[0].DisplayVersion) | source: $($matches[0].PSPath)"
+    }
+    return "$label : NOT DETECTED"
+  }
+  try {
+    $out += (Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber | Out-String)
+    $out += "Time zone: $((Get-TimeZone).Id)"
+    $out += "PowerShell: $($PSVersionTable.PSVersion)"
+    $pf86 = [Environment]::GetFolderPath('ProgramFilesX86')
+    $reg = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    $installed = @(Get-ItemProperty -Path $reg -ErrorAction SilentlyContinue)
+    $out += Resolve-Version 'Chrome' @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "$pf86\Google\Chrome\Application\chrome.exe", "$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe") '^Google Chrome$'
+    $out += Resolve-Version 'OBS Studio' @("$env:ProgramFiles\obs-studio\bin\64bit\obs64.exe", "$pf86\obs-studio\bin\64bit\obs64.exe") '^OBS Studio'
+    $out += Resolve-Version 'Excel' @("$env:ProgramFiles\Microsoft Office\root\Office16\EXCEL.EXE", "$pf86\Microsoft Office\root\Office16\EXCEL.EXE") '^Microsoft Excel'
+    # Prefer the running desktop executable, then standard and registered install locations.
+    # Never launch Hunchly or execute uninstall commands.
+    $hunchlyPaths = @(Get-Process -Name 'Hunchly*' -ErrorAction SilentlyContinue | ForEach-Object { $_.Path } | Where-Object { $_ -and [IO.Path]::GetFileName($_) -match '^Hunchly(?: Desktop)?\.exe$' })
+    $hunchlyDirs = @("$env:ProgramFiles\Hunchly", "$pf86\Hunchly", "$env:LOCALAPPDATA\Programs\Hunchly", "$env:LOCALAPPDATA\Hunchly")
+    foreach ($entry in @($installed | Where-Object { $_.DisplayName -match '^Hunchly(?: Desktop)?(?:\s+\d.*)?$' })) {
+      if ($entry.InstallLocation) { $hunchlyDirs += $entry.InstallLocation.Trim('"') }
+      if ($entry.DisplayIcon -match '^\s*"?([^"]+?\.exe)"?(?:,\s*-?\d+)?\s*$') {
+        $candidate = $Matches[1]
+        if ([IO.Path]::GetFileName($candidate) -match '^Hunchly(?: Desktop)?\.exe$') { $hunchlyPaths += $candidate }
+      }
+    }
+    # Check versioned installation roots and the nested dashboard executable.
+    foreach ($base in @($env:ProgramFiles, $pf86, "$env:LOCALAPPDATA\Programs", $env:LOCALAPPDATA)) {
+      if (!$base -or !(Test-Path -LiteralPath $base -PathType Container)) { continue }
+      $hunchlyDirs += Join-Path $base 'Hunchly 2'
+      $hunchlyDirs += @(Get-ChildItem -LiteralPath $base -Directory -Filter 'Hunchly*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^Hunchly(?: Desktop)?(?:\s+\d.*)?$' } | ForEach-Object { $_.FullName })
+    }
+    foreach ($dir in @($hunchlyDirs | Select-Object -Unique)) {
+      if (!$dir) { continue }
+      $hunchlyPaths += Join-Path $dir 'Hunchly.exe'
+      $hunchlyPaths += Join-Path $dir 'Hunchly Desktop.exe'
+      $hunchlyPaths += Join-Path $dir 'Dashboard\Hunchly.exe'
+      if (Test-Path -LiteralPath $dir -PathType Container) {
+        $hunchlyPaths += @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter 'Hunchly*.exe' -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^Hunchly(?: Desktop)?(?:\s+\d+(?:\.\d+)*)?\.exe$' } | ForEach-Object { $_.FullName })
+      }
+    }
+    $out += Resolve-Version 'Hunchly Desktop' $hunchlyPaths '^Hunchly(?: Desktop)?(?:\s+\d.*)?$'
+    $extensions = @()
+    $profilesRoot = Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data'
+    if (Test-Path -LiteralPath $profilesRoot) {
+      foreach ($profile in @(Get-ChildItem -LiteralPath $profilesRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
+        $extRoot = Join-Path $profile.FullName 'Extensions'
+        if (!(Test-Path -LiteralPath $extRoot)) { continue }
+        foreach ($manifest in @(Get-ChildItem -LiteralPath $extRoot -Recurse -Filter manifest.json -File -ErrorAction SilentlyContinue)) {
+          try {
+            $json = Get-Content -LiteralPath $manifest.FullName -Raw | ConvertFrom-Json
+            $name = $json.name
+            if ($name -match '^__MSG_(.+)__$' -and $json.default_locale) {
+              $key = $Matches[1]
+              $localeFile = Join-Path $manifest.DirectoryName "_locales\$($json.default_locale)\messages.json"
+              if (Test-Path -LiteralPath $localeFile) {
+                $messages = Get-Content -LiteralPath $localeFile -Raw | ConvertFrom-Json
+                $name = $messages.PSObject.Properties[$key].Value.message
+              }
+            }
+            if ($name -match '(?i)hunchly' -and $json.version) {
+              $extensions += [PSCustomObject]@{ Version = $json.version; Source = $manifest.FullName }
+            }
+          } catch { continue }
+        }
+      }
+    }
+    if ($extensions.Count) {
+      foreach ($group in @($extensions | Group-Object Version)) {
+        $out += "Hunchly Chrome Extension : $($group.Name) | source: $(($group.Group.Source | Sort-Object -Unique) -join '; ')"
+      }
+      if (@($extensions.Version | Sort-Object -Unique).Count -gt 1) { $out += 'Multiple Hunchly extension versions found; confirm which Chrome profile/version was used.' }
+    } else { $out += 'Hunchly Chrome Extension : NOT DETECTED' }
+    $out += 'Network configuration:'
+    $out += (Get-NetIPConfiguration | Out-String)
+    $out += 'If a tool used for acquisition is NOT DETECTED, manually confirm and record its version. Unused tools require no follow-up.'
+
+    } catch { $out += "ERROR: $($_.Exception.Message)" }
+    return $out
+  }
+
+  function Get-ClockSnapshot($phase, $id, $eventTime) {
+    $utc = $eventTime.ToUniversalTime()
+    $out = @(
+      "Session ID: $id", "Event: Session $phase",
+      "Session $phase (local): $($eventTime.ToString('o'))",
+      "Session $phase (UTC): $($utc.ToString('o'))",
+      "Computer: $env:COMPUTERNAME",
+      "Note: timestamps are workstation-reported, not independently certified."
+    )
+    try {
+      $out += "Time zone: $((Get-TimeZone).Id)"
+      $checks = @(
+        @{ Label='Windows time service status'; Arguments=@('/query','/status','/verbose'); ExitLabel='Status exit code' },
+        @{ Label='Time source'; Arguments=@('/query','/source'); ExitLabel='Source exit code' },
+        @{ Label='External NIST clock comparison (5 samples)'; Arguments=@('/stripchart','/computer:time.nist.gov','/dataonly','/samples:5'); ExitLabel='Comparison exit code' }
+      )
+      foreach ($check in $checks) {
+        $out += $check.Label + ':'
+        try {
+          $value = & w32tm @($check.Arguments) 2>&1 | Out-String
+          $exitCode = $LASTEXITCODE
+          $out += $value.TrimEnd()
+          $out += "$($check.ExitLabel): $exitCode"
+        } catch {
+          $out += "ERROR: $($_.Exception.Message)"
+          $out += "$($check.ExitLabel): $LASTEXITCODE"
+        }
+      }
+      $out += 'Review reported offsets and exit codes; saving a log does not certify clock accuracy.'
+    } catch { $out += "ERROR: $($_.Exception.Message)" }
+    return $out
+  }
+
   do {
     $answer = (Read-Host 'Session event [S = Start, E = End]').Trim().ToLowerInvariant()
     switch ($answer) {
@@ -14,44 +145,51 @@
       default { $phase = $null; Write-Host 'Please enter S, E, Start, or End.' }
     }
   } until ($phase)
-  $eventTime = [DateTimeOffset]::Now
-  $utc = $eventTime.ToUniversalTime()
-  $stamp = $utc.ToString('yyyyMMddTHHmmssfffffffZ')
-  $log = Join-Path $logDir "Clock_Sync_${phase}_$stamp.txt"
-  $out = @(
-    "Event: Session $phase",
-    "Session $phase (local): $($eventTime.ToString('o'))",
-    "Session $phase (UTC): $($utc.ToString('o'))",
-    "Computer: $env:COMPUTERNAME",
-    'Note: timestamps are workstation-reported, not independently certified.'
-  )
-  try {
-    $out += "Time zone: $((Get-TimeZone).Id)"
-    $checks = @(
-      @{ Label='Windows time service status'; Arguments=@('/query','/status','/verbose'); ExitLabel='Status exit code' },
-      @{ Label='Time source'; Arguments=@('/query','/source'); ExitLabel='Source exit code' },
-      @{ Label='External NIST clock comparison (5 samples)'; Arguments=@('/stripchart','/computer:time.nist.gov','/dataonly','/samples:5'); ExitLabel='Comparison exit code' }
-    )
-    foreach ($check in $checks) {
-      $out += $check.Label + ':'
-      try {
-        # Native stderr on Windows PowerShell 5.1 may be promoted to an error.
-        # Collect stdout/stderr together and retain the real process exit code.
-        $result = & w32tm @($check.Arguments) 2>&1 | Out-String
-        $exitCode = $LASTEXITCODE
-        $out += $result.TrimEnd()
-        $out += "$($check.ExitLabel): $exitCode"
-      } catch {
-        $out += "ERROR: $($_.Exception.Message)"
-        $out += "$($check.ExitLabel): $LASTEXITCODE"
-      }
+
+  $sessions = @(Get-ChildItem -LiteralPath $shared -Directory -Filter 'SESSION-*' -ErrorAction Stop |
+    Where-Object { $_.Name -match '^SESSION-[0-9]{3,}$' })
+  $unclosed = @($sessions | Where-Object {
+    (Test-Path -LiteralPath (Join-Path $_.FullName 'Clock_Sync_Start.txt') -PathType Leaf) -and
+    !(Test-Path -LiteralPath (Join-Path $_.FullName 'Clock_Sync_End.txt') -PathType Leaf)
+  })
+  if ($phase -eq 'Start') {
+    if ($unclosed.Count) {
+      Write-Warning ('Unclosed session(s): ' + (($unclosed.Name) -join ', '))
+      $decision = (Read-Host 'Type EXCEPTION to start a new session and record the unresolved earlier session').Trim()
+      if ($decision -cne 'EXCEPTION') { throw 'Unclosed session requires documented exception' }
     }
-    $out += 'Review reported offsets and exit codes; saving a log does not certify clock accuracy.'
-  } catch {
-    $out += "ERROR: $($_.Exception.Message)"
-  } finally {
-    $out | Out-File -LiteralPath $log -Encoding UTF8 -NoClobber -ErrorAction Stop
-    Get-Content -LiteralPath $log -ErrorAction Stop
-    Write-Host "Saved clock log: $log"
+    $next = 1
+    foreach ($entry in $sessions) {
+      $value = [int]($entry.Name -replace '^SESSION-', '')
+      if ($value -ge $next) { $next = $value + 1 }
+    }
+    $id = 'SESSION-{0:D3}' -f $next
+    $dir = Join-Path $shared $id
+    if (Test-Path -LiteralPath $dir) { throw 'Session directory collision' }
+    [void](New-Item -ItemType Directory -Path $dir -ErrorAction Stop)
+    if ($unclosed.Count) {
+      @("UTC: $([DateTime]::UtcNow.ToString('o'))",
+        "Previously unclosed session(s): $(($unclosed.Name) -join ', ')",
+        "This is a new session; no end timestamp was inferred for prior sessions.") |
+        Out-File -LiteralPath (Join-Path $dir 'Prior_Unclosed_Session_Notice.txt') -Encoding UTF8 -NoClobber
+    }
+    $eventTime = [DateTimeOffset]::Now
+    Get-EnvironmentSnapshot | Out-File -LiteralPath (Join-Path $dir 'Environment.txt') -Encoding UTF8 -NoClobber
+    Get-ClockSnapshot $phase $id $eventTime |
+      Out-File -LiteralPath (Join-Path $dir 'Clock_Sync_Start.txt') -Encoding UTF8 -NoClobber
+    Write-Host "Session $id started. Review Environment.txt and clock results:"
+    Get-Content -LiteralPath (Join-Path $dir 'Clock_Sync_Start.txt')
+    Write-Host "Environment log: $(Join-Path $dir 'Environment.txt')"
+  } else {
+    if ($unclosed.Count -ne 1) {
+      throw "Cannot identify a unique open session (found $($unclosed.Count)); inspect session folders."
+    }
+    $dir = $unclosed[0].FullName
+    $id = $unclosed[0].Name
+    $eventTime = [DateTimeOffset]::Now
+    Get-ClockSnapshot $phase $id $eventTime |
+      Out-File -LiteralPath (Join-Path $dir 'Clock_Sync_End.txt') -Encoding UTF8 -NoClobber
+    Write-Host "Session $id ended. Review results:"
+    Get-Content -LiteralPath (Join-Path $dir 'Clock_Sync_End.txt')
   }
 }

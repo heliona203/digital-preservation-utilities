@@ -1,6 +1,6 @@
 # Close Excel and all collection outputs before running. No files may change after hashing.
-# Seals 00_Preparation and 01-07 evidence/admin directories, including the final workbook
-# and prior verification logs. Excludes only itself and records created after the seal.
+# Seals one ACQ directory and a SHA-256 index of specifically selected shared SESSION logs.
+# Shared source logs stay in 00_Shared and must travel with the sealed ACQ directory.
 & {
   $ErrorActionPreference = 'Stop'
   $root = (Get-Item -LiteralPath (Read-Host 'Extracted acquisition directory').Trim().Trim('"')).FullName
@@ -26,6 +26,65 @@
     if (Test-Path -LiteralPath $manifest) { throw 'Manifest already exists: do not overwrite' }
     $folders = @('00_Preparation','01_Hunchly','02_Screen_Recording','04_HTTP_Archive','05_Native_Files','06_Acquisition_Logs','07_Integrity_Verification')
     if (Test-Path -LiteralPath (Join-Path $root '03_Network_Capture')) { throw 'Legacy acquisition layout: use the original SOP and commands' }
+    # The investigator must explicitly identify all work sessions for this acquisition.
+    $subject = Split-Path -Parent $root
+    $sessionCsv = Join-Path $root '06_Acquisition_Logs\Session_References.csv'
+    if (Test-Path -LiteralPath $sessionCsv) { throw 'Session_References.csv already exists; do not overwrite' }
+    $inputSessions = (Read-Host 'Applicable SESSION IDs, comma-separated, e.g. 001,002').Trim()
+    $ids = @($inputSessions -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if (!$ids.Count) { throw 'At least one session ID is required for finalization' }
+    $sessionRows = @()
+    foreach ($inputId in @($ids | Select-Object -Unique)) {
+      if ($inputId -notmatch '^(?:SESSION-)?[0-9]{1,9}
+    $files = @($files | Where-Object { !(Post-Manifest $_.FullName.Substring($root.Length+1)) } | Sort-Object FullName)
+    if (!$files.Count) { throw 'No evidence or administrative files found' }
+    $rows = @(foreach ($file in $files) {
+      [PSCustomObject]@{
+        RelativePath = $file.FullName.Substring($root.Length+1)
+        SizeBytes = $file.Length
+        SHA256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
+      }
+    })
+    $rows | Export-Csv -LiteralPath $manifest -NoTypeInformation -NoClobber -Encoding UTF8
+    if (@(Import-Csv -LiteralPath $manifest).Count -ne $rows.Count) { throw 'Manifest row count mismatch' }
+    $digest = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256 -ErrorAction Stop).Hash
+    $report += 'Result: PASS'
+    $report += "Files: $($rows.Count)"
+    $report += "Manifest: $manifest"
+    $report += "Manifest SHA-256: $digest"
+    $report += 'Shared session logs: indexed in 06_Acquisition_Logs/Session_References.csv'\n    $report += 'Excluded: manifest file and post-manifest generation/verification logs only'
+    $ok = $true
+  } catch {
+    $report += 'Result: FAIL'
+    $report += "Error: $($_.Exception.Message)"
+  } finally {
+    $report | Out-File -LiteralPath $log -NoClobber -Encoding UTF8
+    Get-Content -LiteralPath $log
+    Write-Host "Saved manifest log: $log"
+  }
+  if (!$ok) { throw 'Manifest creation failed; preserve partial output and review log' }
+  Write-Host 'Send the displayed MANIFEST SHA-256 to the custodian via Outlook.'
+}
+) { throw "Invalid session ID: $inputId" }
+      $num = [int]($inputId -replace '^SESSION-', '')
+      if ($num -le 0) { throw "Invalid session ID: $inputId" }
+      $id = 'SESSION-{0:D3}' -f $num
+      foreach ($name in @('Environment.txt','Clock_Sync_Start.txt','Clock_Sync_End.txt')) {
+        $relative = '00_Shared/' + $id + '/' + $name
+        $file = Join-Path $subject ($relative.Replace('/', '\'))
+        if (!(Test-Path -LiteralPath $file -PathType Leaf)) {
+          throw "Session $id incomplete or missing log: $relative"
+        }
+        $item = Get-Item -LiteralPath $file -Force -ErrorAction Stop
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unsafe session log: $file" }
+        $sessionRows += [PSCustomObject]@{
+          RelativePath = $relative
+          SizeBytes = $item.Length
+          SHA256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
+        }
+      }
+    }
+    $sessionRows | Export-Csv -LiteralPath $sessionCsv -NoTypeInformation -NoClobber -Encoding UTF8
     $files = @(foreach ($folder in $folders) { Safe-Files (Join-Path $root $folder) })
     $files = @($files | Where-Object { !(Post-Manifest $_.FullName.Substring($root.Length+1)) } | Sort-Object FullName)
     if (!$files.Count) { throw 'No evidence or administrative files found' }

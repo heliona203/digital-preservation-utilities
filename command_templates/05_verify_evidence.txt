@@ -40,6 +40,40 @@
       $hash = (Get-FileHash -LiteralPath $matching[0].FullName -Algorithm SHA256 -ErrorAction Stop).Hash
       if ($hash -ne $row.SHA256) { throw "Hash mismatch: $($row.RelativePath)" }
     }
+    # The acquisition manifest hashes Session_References.csv; verify its shared source logs as well.
+    $sessionCsv = Join-Path $root '06_Acquisition_Logs\Session_References.csv'
+    if (!(Test-Path -LiteralPath $sessionCsv -PathType Leaf)) { throw 'Missing session references' }
+    $sessionRows = @(Import-Csv -LiteralPath $sessionCsv -ErrorAction Stop)
+    if (!$sessionRows.Count) { throw 'Empty session references' }
+    $subject = Split-Path -Parent $root
+    foreach ($entry in $sessionRows) {
+      if ($entry.RelativePath -cnotmatch '^00_Shared/SESSION-[0-9]{3,}/(Environment|Clock_Sync_Start|Clock_Sync_End)\.txt
+    $report += "Files verified: $($rows.Count)"
+    $report += "Manifest SHA-256: $digest"
+    $ok = $true
+  } catch {
+    $report += 'Result: FAIL'
+    $report += "Error: $($_.Exception.Message)"
+  } finally {
+    $report | Out-File -LiteralPath $log -NoClobber -Encoding UTF8
+    Get-Content -LiteralPath $log
+    Write-Host "Saved destination verification log: $log"
+  }
+  if (!$ok) { throw 'Destination verification failed: review saved log' }
+}
+) {
+        throw "Invalid session reference path: $($entry.RelativePath)"
+      }
+      $sharedFile = Join-Path $subject ($entry.RelativePath.Replace('/', '\'))
+      if (!(Test-Path -LiteralPath $sharedFile -PathType Leaf)) { throw "Missing shared session file: $sharedFile" }
+      $item = Get-Item -LiteralPath $sharedFile -Force -ErrorAction Stop
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unsafe shared reference: $sharedFile" }
+      if ($item.Length -ne [long]$entry.SizeBytes) { throw "Shared size mismatch: $sharedFile" }
+      if ((Get-FileHash -LiteralPath $sharedFile -Algorithm SHA256 -ErrorAction Stop).Hash -ne $entry.SHA256) {
+        throw "Shared session hash mismatch: $sharedFile"
+      }
+    }
+    $report += "Shared session files verified: $($sessionRows.Count)"
     $report += 'Result: PASS'
     $report += "Files verified: $($rows.Count)"
     $report += "Manifest SHA-256: $digest"

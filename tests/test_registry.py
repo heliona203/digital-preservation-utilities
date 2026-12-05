@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 from openpyxl import load_workbook
 from app.database import Registry
-from app.package import build, safe_name, FIELDS
+from app.package import build, build_batch, safe_name, FIELDS
 from app.sop import highest_released_sop
 from app.config import load_config
 
@@ -55,29 +55,64 @@ class Tests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             with self.assertRaises(FileNotFoundError): highest_released_sop(tmp)
 
-    def test_package_and_excel_have_no_obsolete_fields(self):
+    def test_batch_zip_structure_and_maintained_workbooks(self):
         with TemporaryDirectory() as tmp:
-            instant=datetime(2026,12,4,tzinfo=timezone.utc)
-            path=build(tmp,"001","Example",1,"https://example.org/path","Example Investigator",prepared_at=instant)
-            self.assertEqual(path.parent, Path(tmp).resolve())
-            self.assertTrue(path.name.startswith('001 - 001 - example.org - '))
-            self.assertEqual(list(Path(tmp).iterdir()), [path])
+            moment=datetime(2026,12,4,tzinfo=timezone.utc)
+            path=build_batch(tmp,"001","Example",
+                             [(1,"https://example.org/path"),(2,"https://www.example.com")],
+                             "Example Investigator","PKG-001",prepared_at=moment)
+            self.assertEqual(path.name,"001 - Example.zip")
+            self.assertEqual(path.parent.name,"PKG-001")
             with ZipFile(path) as archive:
-                self.assertIn("01_Hunchly/",archive.namelist())
-                self.assertNotIn("03_Network_Capture/",archive.namelist())
-                self.assertEqual(len([p for p in archive.namelist() if p.startswith("00_Preparation/SOP_v")]),1)
-                workbook=load_workbook(io.BytesIO(archive.read("06_Acquisition_Logs/Acquisition_Session_Record.xlsx")))
-                labels=[workbook["Session Information"].cell(i,1).value for i in range(2,2+len(FIELDS))]
-                self.assertEqual(labels,list(FIELDS))
-                values=" ".join(str(c.value) for ws in workbook for row in ws for c in row if c.value is not None)
-                for forbidden in ("Target Description","Collection Scope","Planned date","Wireshark","Npcap","network capture"):
-                    self.assertNotIn(forbidden,values)
-                self.assertEqual(workbook["Session Information"]["B7"].value,"1.3")
-                instructions=archive.read("00_Preparation/Collection_Instructions.txt").decode()
-                for forbidden in ("Description","Scope","Planned date"):
-                    self.assertNotIn(forbidden,instructions)
+                prefix="001 - Example/"
+                names=set(archive.namelist())
+                self.assertIn(prefix+"00_Shared/Preparation/PKG-001/Package_Information.txt",names)
+                self.assertIn(prefix+"ACQ-001/01_Hunchly/",names)
+                self.assertIn(prefix+"ACQ-002/01_Hunchly/",names)
+                self.assertNotIn(prefix+"ACQ-003/01_Hunchly/",names)
+                self.assertNotIn(prefix+"ACQ-001/03_Network_Capture/",names)
+                for acq,url in ((1,"https://example.org/path"),(2,"https://www.example.com")):
+                    base=prefix+f"ACQ-{acq:03d}/"
+                    wb=load_workbook(io.BytesIO(archive.read(
+                        base+"06_Acquisition_Logs/Acquisition_Session_Record.xlsx")))
+                    try:
+                        self.assertEqual(wb.sheetnames,["Session Information","Procedural Checklist","Notes"])
+                        info=wb["Session Information"]
+                        self.assertEqual([info.cell(n,1).value for n in range(2,14)],list(FIELDS))
+                        self.assertEqual(info["B5"].value,url)
+                        self.assertEqual(info["B7"].value,"1.4")
+                        self.assertEqual(info["A20"].value,"Applicable SESSION IDs (comma-separated)")
+                        self.assertEqual(wb["Procedural Checklist"]["A2"].value,
+                                         "Record start clock status and inspect results")
+                        self.assertEqual(wb["Notes"]["B1"].value,"Note")
+                    finally: wb.close()
             with self.assertRaises(FileExistsError):
-                build(tmp,"001","Example",1,"https://example.org/path","Example Investigator",prepared_at=instant)
+                build_batch(tmp,"001","Example",[(1,"https://example.org/path")],
+                            "Example Investigator","PKG-001",prepared_at=moment)
+            later=build_batch(tmp,"001","Example",[(3,"https://new.example.org")],
+                              "Example Investigator","PKG-002",prepared_at=moment)
+            self.assertEqual(path.name,later.name)
+            self.assertNotEqual(path.parent,later.parent)
+            with ZipFile(later) as archive:
+                names=archive.namelist()
+                self.assertFalse(any("/ACQ-001/" in p for p in names))
+                self.assertTrue(any("/ACQ-003/" in p for p in names))
+                self.assertFalse(any("/SESSION-001/" in p for p in names))
+
+    def test_batch_ids_are_unique_and_not_reused(self):
+        with TemporaryDirectory() as tmp:
+            db=Registry(Path(tmp)/"registry.sqlite3")
+            db.add_case("001","Example")
+            package, entries=db.reserve_batch("001",["https://a.example","https://b.example"])
+            self.assertEqual(package,"PKG-001")
+            self.assertEqual([x[0] for x in entries],[1,2])
+            db.package_status("001",package,"Preparation failed")
+            db.status("001",2,"Preparation failed")
+            package2, entries2=db.reserve_batch("001",["https://a.example"])
+            self.assertEqual(package2,"PKG-002")
+            self.assertEqual(entries2[0][0],3)
+            with self.assertRaises(ValueError):
+                db.reserve_batch("001",["https://same.example","https://same.example"])
 
     def test_local_config(self):
         with TemporaryDirectory() as tmp:
