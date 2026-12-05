@@ -15,7 +15,7 @@ TEMPLATE = ROOT / "templates" / "Acquisition_Session_Record.xlsx"
 FOLDERS = ("00_Preparation", "01_Hunchly", "02_Screen_Recording",
            "03_Network_Capture", "04_HTTP_Archive", "05_Native_Files",
            "06_Acquisition_Logs", "07_Integrity_Verification")
-VERSION = "2.1.0"
+VERSION = "2.2.0"
 FIELDS = ("Case Number", "Case Name", "Acquisition ID", "Target URL",
           "Investigator", "SOP Version", "Preparation UTC", "Utility Version",
           "Git Commit", "Git Working Tree Status", "Repository", "Preparation ZIP")
@@ -80,9 +80,9 @@ def build(output, case, name, number, url, investigator, *,
         raise FileNotFoundError(f"Standalone Excel template missing: {template}")
     now = prepared_at or datetime.now(timezone.utc)
     day = now.astimezone().strftime("%Y.%m.%d")
-    session = safe_name(f"{number:03d} - {hostname} - {day}")
-    case_folder = output / safe_name(case + " - " + name)
-    target = case_folder / (session + ".zip")
+    session = safe_name(f"{case} - {number:03d} - {hostname} - {day}")
+    safe_name(case + " - " + name)
+    target = output / (session + ".zip")
     if target.exists():
         raise FileExistsError(target)
     commit, working_tree = git_info()
@@ -108,7 +108,7 @@ def build(output, case, name, number, url, investigator, *,
             "00_Preparation/Package_Contents.txt", "00_Preparation/" + sop.name,
             "06_Acquisition_Logs/Acquisition_Session_Record.xlsx"]
         (prep / "Package_Contents.txt").write_text("\n".join(inventory)+"\n",encoding="utf-8")
-        case_folder.mkdir(parents=True, exist_ok=True)
+        output.mkdir(parents=True, exist_ok=True)
         with target.open("xb") as stream:
             try:
                 with ZipFile(stream,"w",ZIP_DEFLATED) as archive:
