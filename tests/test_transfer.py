@@ -1,7 +1,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from app.transfer import normalize_hash, hash_command, reference_email, command_sections, COMMANDS
+from app.transfer import normalize_hash, hash_command, reference_email, command_sections, render_command, COMMANDS
 
 
 class TransferTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class TransferTests(unittest.TestCase):
             self.assertIn(heading, email)
             self.assertIn(guidance, email)
             content = (Path(__file__).resolve().parents[1] / "command_templates" / filename).read_text(encoding="utf-8")
-            self.assertIn(content.strip(), email)
+            self.assertIn(render_command(content, filename, '001 - Example', 'package.zip', 'a'*64), email)
         self.assertNotIn("02_inspect_zip.txt", email)
 
     def test_missing_command_fails_closed(self):
@@ -39,3 +39,13 @@ class TransferTests(unittest.TestCase):
 
     def test_no_inventory_inspection_command(self):
         self.assertNotIn("02_inspect_zip.txt", [name for _, name, _ in COMMANDS])
+
+    def test_email_defaults_and_escaping(self):
+        email = reference_email("001", "O'Brien", 2, "https://example.org",
+                                "Investigator", Path("package.zip"), "1.2", "a"*64)
+        self.assertIn("'001 - O''Brien'", email)
+        self.assertIn("'package.zip'", email)
+        self.assertIn("'package'", email)
+        self.assertIn("$expected = '" + "A"*64 + "'", email)
+        self.assertIn('Not found: $defaultPath', email)
+        self.assertIn("Read-Host 'Reference MANIFEST SHA-256 from Outlook'", email)
