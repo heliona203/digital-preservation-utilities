@@ -1,126 +1,123 @@
-"""Build new administrative ZIPs, never read existing evidence directories."""
+"""Create administrative ZIPs with the externally maintained Excel template."""
+from datetime import datetime, timezone
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 from zipfile import ZipFile, ZIP_DEFLATED
 import re
 import subprocess
-from openpyxl import Workbook
-from openpyxl.worksheet.datavalidation import DataValidation
-from openpyxl.styles import Font, PatternFill
-from app.database import utc
+from shutil import copy2
+from openpyxl import load_workbook
+from app.sop import highest_released_sop
 
 ROOT = Path(__file__).resolve().parents[1]
-FOLDERS = ("00_Preparation","01_Hunchly","02_Screen_Recording",
-           "03_Network_Capture","04_HTTP_Archive","05_Native_Files",
-           "06_Acquisition_Logs","07_Integrity_Verification")
-VERSION = "2.0.0"
-STEPS = [
-    "Download ZIP; compare SHA-256 with Outlook reference",
-    "Inspect archive inventory; scan with Defender; extract to new directory",
-    "Confirm collection and integrity folders are empty",
-    "Close Outlook and pCloud; record workstation and tool versions",
-    "Record start clock status and inspect results",
-    "Start OBS, Wireshark (no TLS secrets), Hunchly and DevTools",
-    "Navigate to target; collect within scope",
-    "Export Hunchly, sanitized HAR, native files and network capture",
-    "Stop and save recording; record end clock status",
-    "Review coverage, exceptions and finalized files",
-    "Generate evidence manifest; calculate manifest SHA-256",
-    "Send manifest hash to designated custodian via Outlook",
-    "Manually transfer package to approved storage",
-    "Verify destination hashes and completeness; record custody"
-]
+TEMPLATE = ROOT / "templates" / "Acquisition_Session_Record.xlsx"
+FOLDERS = ("00_Preparation", "01_Hunchly", "02_Screen_Recording",
+           "03_Network_Capture", "04_HTTP_Archive", "05_Native_Files",
+           "06_Acquisition_Logs", "07_Integrity_Verification")
+VERSION = "2.1.0"
+FIELDS = ("Case Number", "Case Name", "Acquisition ID", "Target URL",
+          "Investigator", "SOP Version", "Preparation UTC", "Utility Version",
+          "Git Commit", "Git Working Tree Status", "Repository", "Preparation ZIP")
 
 def safe_name(value):
-    """Reject Windows-invalid components, including reserved device names."""
-    if not value or value != value.strip() or value.endswith(".") or re.search(r'[<>:"/\\|?*\x00-\x1f]',value):
+    if not value or value != value.strip() or value.endswith(".") or re.search(r'[<>:"/\\|?*\x00-\x1f]', value):
         raise ValueError("Invalid Windows folder name")
-    if value in (".","..") or PureWindowsPath(value).is_reserved():
+    if value in (".", "..") or PureWindowsPath(value).is_reserved():
         raise ValueError("Reserved Windows folder name")
     return value
 
+def validate_url(url):
+    try:
+        parts = urlsplit(url)
+        if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+            raise ValueError("Enter a valid HTTP(S) target URL")
+        return parts.hostname.lower().encode("idna").decode("ascii")
+    except (ValueError, UnicodeError) as exc:
+        raise ValueError("Enter a valid HTTP(S) target URL") from exc
+
 def git_info():
-    # Git is queried only on the administrative computer; no network access.
     try:
         def run(*args):
-            return subprocess.check_output(["git",*args],cwd=ROOT,text=True,stderr=subprocess.DEVNULL,timeout=10).strip()
-        return run("rev-parse","HEAD"), run("status","--porcelain","--untracked-files=all") or "Clean"
+            return subprocess.check_output(["git", *args], cwd=ROOT,
+                text=True, stderr=subprocess.DEVNULL, timeout=10).strip()
+        return run("rev-parse", "HEAD"), run("status", "--porcelain", "--untracked-files=all") or "Clean"
     except (OSError, subprocess.SubprocessError):
-        return "Unavailable","Unavailable"
+        return "Unavailable", "Unavailable"
 
-def literal(cell, value):
-    # Force text even if user input begins with '='; never create formulas.
-    cell.value = str(value)
-    cell.data_type = "s"
+def populate_workbook(template, destination, fields):
+    """Only fill designated cells; never recreate workbook layout."""
+    book = load_workbook(template)
+    try:
+        ws = book["Session Information"]
+        for row, field in enumerate(FIELDS, start=2):
+            if ws.cell(row,1).value != field:
+                raise ValueError(f"Template field mismatch at A{row}: expected {field}")
+            cell = ws.cell(row,2)
+            if cell.value not in (None, ""):
+                raise ValueError(f"Template input cell B{row} must be empty")
+            cell.value = str(fields[field])
+            cell.data_type = "s"
+        if any(word in str(cell.value).lower()
+               for sheet in book for row in sheet for cell in row
+               if cell.value is not None for word in ("description","scope","planned date")):
+            raise ValueError("Template contains an obsolete field")
+        book.save(destination)
+    finally:
+        book.close()
 
-def workbook(path, fields):
-    """Create a simple workbook from scratch: no macros, links or formulas."""
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Session Information"
-    ws.append(["Field","Value"])
-    for key,value in fields.items():
-        ws.append([key,None])
-        literal(ws.cell(ws.max_row,2),value)
-    for key in ("Reference ZIP SHA-256","Downloaded ZIP SHA-256","ZIP verification",
-                "Workstation ID","Authentication status","Actual start UTC","Actual end UTC",
-                "Actual coverage","Storage destination"):
-        ws.append([key,""])
-    checklist = wb.create_sheet("Procedural Checklist")
-    checklist.append(["Procedure","Status","UTC","Notes"])
-    for step in STEPS:
-        checklist.append([step,"Pending","",""])
-    dv = DataValidation(type="list",formula1='"Pending,Completed,Exception,Failed,N/A"')
-    dv.error = "Choose a listed status"
-    dv.showErrorMessage = True
-    checklist.add_data_validation(dv)
-    dv.add(f"B2:B{checklist.max_row}")
-    env = wb.create_sheet("Technical Environment")
-    env.append(["Item","Actual value"])
-    for item in ("Hostname","Windows build","Time zone","Clock source","PowerShell","Chrome","Hunchly desktop","Hunchly extension","OBS","Wireshark","Npcap","Network configuration"):
-        env.append([item,""])
-    notes = wb.create_sheet("Notes and Custody")
-    notes.append(["UTC","Event / exception","Person","Source / destination","Notes"])
-    for sheet in wb:
-        sheet.freeze_panes = "B2"
-        for cell in sheet[1]:
-            cell.font = Font(bold=True,color="FFFFFF")
-            cell.fill = PatternFill("solid",fgColor="24435B")
-        for col in sheet.columns:
-            sheet.column_dimensions[col[0].column_letter].width = 55 if col[0].column == 1 else 45
-    wb.save(path)
-
-def build(output, case, name, number, url, description, scope, date, investigator, sop):
-    """Build in a fresh temporary directory; publish ZIP without overwriting."""
+def build(output, case, name, number, url, investigator, *,
+          sop_dir=None, template=TEMPLATE, prepared_at=None):
+    """Build a new preparation ZIP, without touching existing evidence files."""
+    if not investigator.strip():
+        raise ValueError("Configure investigator in gitignored config.json")
+    hostname = validate_url(url)
     output = Path(output).resolve()
     if output == ROOT or ROOT in output.parents:
-        raise ValueError("Keep operational output outside the public repository.")
+        raise ValueError("Keep operational output outside the public repository")
+    version, sop = highest_released_sop() if sop_dir is None else highest_released_sop(sop_dir)
+    if not Path(template).is_file():
+        raise FileNotFoundError(f"Standalone Excel template missing: {template}")
+    now = prepared_at or datetime.now(timezone.utc)
+    day = now.astimezone().strftime("%Y.%m.%d")
+    session = safe_name(f"{number:03d} - {hostname} - {day}")
     case_folder = output / safe_name(case + " - " + name)
-    session = safe_name(f"{number:03d} - {description} - {date}")
-    case_folder.mkdir(parents=True,exist_ok=True)
     target = case_folder / (session + ".zip")
-    commit,status = git_info()
-    fields = {"Case Number":case,"Case Name":name,"Acquisition ID":f"{number:03d}",
-              "Target URL":url,"Target Description":description,"Collection Scope":scope,
-              "Planned date":date,"Investigator":investigator,"SOP Version":sop,
-              "Preparation UTC":utc(),"Utility Version":VERSION,"Git Commit":commit,
-              "Git Working Tree Status":status,"Repository":"https://github.com/heliona203/digital-preservation-utilities",
+    if target.exists():
+        raise FileExistsError(target)
+    commit, working_tree = git_info()
+    fields = {"Case Number":case, "Case Name":name,
+              "Acquisition ID":f"{number:03d}", "Target URL":url,
+              "Investigator":investigator.strip(), "SOP Version":version,
+              "Preparation UTC":now.astimezone(timezone.utc).isoformat(),
+              "Utility Version":VERSION, "Git Commit":commit,
+              "Git Working Tree Status":working_tree,
+              "Repository":"https://github.com/heliona203/digital-preservation-utilities",
               "Preparation ZIP":target.name}
     with TemporaryDirectory() as temp:
         root = Path(temp)
         for folder in FOLDERS:
-            (root/folder).mkdir()
-        workbook(root/"06_Acquisition_Logs/Acquisition_Session_Record.xlsx",fields)
-        prep = root/"00_Preparation"
-        (prep/"Collection_Instructions.txt").write_text("\n".join(f"{k}: {v}" for k,v in fields.items()),encoding="utf-8")
-        (prep/"Package_Contents.txt").write_text("\n".join(FOLDERS)+"\n00_Preparation/Collection_Instructions.txt\n00_Preparation/Package_Contents.txt\n06_Acquisition_Logs/Acquisition_Session_Record.xlsx\n",encoding="utf-8")
-        # Explicit directory entries preserve empty folders. No external files
-        # are copied into the staging area.
+            (root / folder).mkdir()
+        populate_workbook(template, root / "06_Acquisition_Logs" / "Acquisition_Session_Record.xlsx", fields)
+        prep = root / "00_Preparation"
+        copy2(sop, prep / sop.name)
+        (prep / "Collection_Instructions.txt").write_text(
+            "\n".join(f"{k}: {v}" for k,v in fields.items()) + "\n", encoding="utf-8")
+        inventory = list(FOLDERS) + [
+            "00_Preparation/Collection_Instructions.txt",
+            "00_Preparation/Package_Contents.txt", "00_Preparation/" + sop.name,
+            "06_Acquisition_Logs/Acquisition_Session_Record.xlsx"]
+        (prep / "Package_Contents.txt").write_text("\n".join(inventory)+"\n",encoding="utf-8")
+        case_folder.mkdir(parents=True, exist_ok=True)
         with target.open("xb") as stream:
-            with ZipFile(stream,"w",ZIP_DEFLATED) as archive:
-                for folder in FOLDERS:
-                    archive.write(root/folder,folder+"/")
-                for file in sorted(root.rglob("*")):
-                    if file.is_file():
-                        archive.write(file,file.relative_to(root).as_posix())
+            try:
+                with ZipFile(stream,"w",ZIP_DEFLATED) as archive:
+                    for folder in FOLDERS:
+                        archive.write(root / folder, folder + "/")
+                    for file in sorted(root.rglob("*")):
+                        if file.is_file():
+                            archive.write(file,file.relative_to(root).as_posix())
+            except Exception:
+                target.unlink(missing_ok=True)
+                raise
     return target
