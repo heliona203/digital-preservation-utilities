@@ -13,7 +13,7 @@ class URLExtractionTests(unittest.TestCase):
         self.assertEqual(extract_urls("https://example.org/path)."),["https://example.org/path"])
     def test_non_web_text_and_invalid_scheme(self):
         self.assertEqual(extract_urls("This has no links or dates 12.04.2026"),[])
-        self.assertEqual(extract_urls("ftp://files.example.org"),["https://files.example.org"])
+        self.assertEqual(extract_urls("ftp://files.example.org"),[])
     def test_preserves_distinct_paths(self):
         self.assertEqual(extract_urls("example.com/a example.com/b example.com/a"),
                          ["https://example.com/a","https://example.com/b"])

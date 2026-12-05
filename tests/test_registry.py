@@ -1,4 +1,5 @@
 import io
+from contextlib import closing
 import sqlite3
 import unittest
 from datetime import datetime, timezone
@@ -23,7 +24,7 @@ class Tests(unittest.TestCase):
     def test_migration_preserves_history_and_backs_up(self):
         with TemporaryDirectory() as tmp:
             path=Path(tmp)/"legacy.db"
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db:
                 db.executescript("""CREATE TABLE cases(number TEXT PRIMARY KEY,name TEXT);
                     INSERT INTO cases VALUES ('001','Example');
                     CREATE TABLE acquisitions(case_number TEXT,number INTEGER,url TEXT,description TEXT,scope TEXT,prepared TEXT,status TEXT,package TEXT,PRIMARY KEY(case_number,number));
@@ -34,7 +35,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(registry.rows("001"),[(7,"https://example.org","Collected","old.zip")])
             self.assertEqual(registry.reserve("001","https://new.example.org"),8)
             self.assertTrue(list(Path(tmp).glob("*.bak")))
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db:
                 columns=[r[1] for r in db.execute("PRAGMA table_info(acquisitions)")]
                 self.assertNotIn("description",columns)
                 self.assertNotIn("scope",columns)
