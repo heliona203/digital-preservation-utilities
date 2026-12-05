@@ -52,7 +52,8 @@
     $report += "Files: $($rows.Count)"
     $report += "Manifest: $manifest"
     $report += "Manifest SHA-256: $digest"
-    $report += 'Shared session logs: indexed in 06_Acquisition_Logs/Session_References.csv'\n    $report += 'Excluded: manifest file and post-manifest generation/verification logs only'
+    $report += 'Shared session logs: indexed in 06_Acquisition_Logs/Session_References.csv'\n    $report += 'Session logs referenced in 06_Acquisition_Logs/Session_References.csv'
+    $report += 'Excluded: manifest file and post-manifest generation/verification logs only'
     $ok = $true
   } catch {
     $report += 'Result: FAIL'
@@ -66,6 +67,35 @@
   Write-Host 'Send the displayed MANIFEST SHA-256 to the custodian via Outlook.'
 }
 ) { throw "Invalid session ID: $inputId" }
+      $num = [int]($inputId -replace '^SESSION-', '')
+      if ($num -le 0) { throw "Invalid session ID: $inputId" }
+      $id = 'SESSION-{0:D3}' -f $num
+      foreach ($name in @('Environment.txt','Clock_Sync_Start.txt','Clock_Sync_End.txt')) {
+        $relative = '00_Shared/' + $id + '/' + $name
+        $file = Join-Path $subject ($relative.Replace('/', '\'))
+        if (!(Test-Path -LiteralPath $file -PathType Leaf)) {
+          throw "Session $id incomplete or missing log: $relative"
+        }
+        $item = Get-Item -LiteralPath $file -Force -ErrorAction Stop
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unsafe session log: $file" }
+        $sessionRows += [PSCustomObject]@{
+          RelativePath = $relative
+          SizeBytes = $item.Length
+          SHA256 = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
+        }
+      }
+    }
+    $sessionRows | Export-Csv -LiteralPath $sessionCsv -NoTypeInformation -NoClobber -Encoding UTF8
+    # Explicitly bind the shared session logs used for this acquisition.
+    $subject = Split-Path -Parent $root
+    $sessionCsv = Join-Path $root '06_Acquisition_Logs\Session_References.csv'
+    if (Test-Path -LiteralPath $sessionCsv) { throw 'Session_References.csv already exists; do not overwrite' }
+    $inputSessions = (Read-Host 'Applicable SESSION IDs, comma-separated, e.g. 001,002').Trim()
+    $ids = @($inputSessions -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if (!$ids.Count) { throw 'At least one work session ID is required' }
+    $sessionRows = @()
+    foreach ($inputId in @($ids | Select-Object -Unique)) {
+      if ($inputId -notmatch '^(?:SESSION-)?[0-9]{1,9}$') { throw "Invalid session ID: $inputId" }
       $num = [int]($inputId -replace '^SESSION-', '')
       if ($num -le 0) { throw "Invalid session ID: $inputId" }
       $id = 'SESSION-{0:D3}' -f $num
