@@ -54,6 +54,34 @@ class TransferTests(unittest.TestCase):
         destination=Path("command_templates/05_verify_evidence.txt").read_text(encoding="utf-8")
         self.assertIn("Session_References.csv",destination)
 
+    def test_windows_powershell_parses_raw_and_rendered_commands(self):
+        """Only parse; NEVER execute workstation commands in CI."""
+        import shutil
+        import subprocess
+        shell=shutil.which("powershell.exe")
+        if not shell:
+            self.skipTest("Windows PowerShell 5.1 not installed")
+        with TemporaryDirectory() as tmp:
+            script_path=Path(tmp)/"check.ps1"
+            for heading,filename,_ in COMMANDS:
+                original=Path("command_templates",filename).read_text(encoding="utf-8")
+                rendered=render_command(original,filename,"001 - O'Brien",
+                                        "001 - O'Brien.zip","a"*64)
+                for label,source in (("raw",original),("rendered",rendered)):
+                    script_path.write_text(source,encoding="utf-8")
+                    literal=str(script_path).replace("'","''")
+                    validation=(
+                        "$tokens=$null;$parseErrors=$null;"
+                        f"[System.Management.Automation.Language.Parser]::ParseFile('{literal}',"
+                        "[ref]$tokens,[ref]$parseErrors)|Out-Null;"
+                        "if($parseErrors.Count -gt 0){"
+                        "$parseErrors|ForEach-Object {Write-Host $_.Message};exit 1}"
+                    )
+                    result=subprocess.run([shell,"-NoProfile","-NonInteractive","-Command",validation],
+                                          capture_output=True,text=True,timeout=30)
+                    self.assertEqual(result.returncode,0,
+                                     f"{heading} ({label}): {result.stdout} {result.stderr}")
+
     def test_missing_template_fails_closed(self):
         with TemporaryDirectory() as tmp:
             with self.assertRaises(FileNotFoundError): command_sections(tmp)
