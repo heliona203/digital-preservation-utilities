@@ -3,10 +3,12 @@ __pycache__/
 .venv/
 *.db
 *.sqlite*
+*.bak
 *.zip
 *.xlsx
 !templates/Acquisition_Session_Record.xlsx
 .env
+config.json
 /output/
 /packages/
 /logs/
