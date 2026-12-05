@@ -45,12 +45,18 @@ class WindowsWorkflowTests(unittest.TestCase):
             home = Path(temporary) / "FakeProfile"
             downloads = home / "Downloads"
             downloads.mkdir(parents=True)
-            environment = dict(os.environ, USERPROFILE=str(home))
+            # Keep the runner's real USERPROFILE/PSModulePath: Windows PowerShell
+            # discovers native modules (including Get-FileHash) via its actual profile.
+            environment = dict(os.environ)
             zip_path = downloads / (SUBJECT + ".zip")
             case_root = downloads / SUBJECT
             script = Path(temporary) / "command.ps1"
 
             def run_ps(source, reader=None):
+                source = source.replace(
+                    "Join-Path $env:USERPROFILE 'Downloads'",
+                    "Join-Path '" + str(home).replace("'", "''") + "' 'Downloads'"
+                )
                 script.write_text(source, encoding="utf-8")
                 if reader is None:
                     args = [shell, "-NoProfile", "-NonInteractive", "-File", str(script)]
