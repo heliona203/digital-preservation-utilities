@@ -3,63 +3,66 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from app.transfer import normalize_hash, hash_command, reference_email, command_sections, render_command, COMMANDS
 
-
 class TransferTests(unittest.TestCase):
     def test_hash_format(self):
-        self.assertEqual(normalize_hash(" a"*0 + "a"*64 + "\n"), "A"*64)
-        for value in ("", "a"*63, "g"*64, "a"*65):
-            with self.assertRaises(ValueError):
-                normalize_hash(value)
+        self.assertEqual(normalize_hash("a"*64+"\n"),"A"*64)
+        for value in ("","a"*63,"g"*64,"a"*65):
+            with self.assertRaises(ValueError): normalize_hash(value)
 
     def test_literal_command(self):
-        command = hash_command(Path("O'Brien.zip"))
-        self.assertIn("O''Brien.zip", command)
-        self.assertIn("-LiteralPath", command)
-        self.assertTrue(command.endswith(").Hash"))
+        command=hash_command(Path("O'Brien.zip"))
+        self.assertIn("O''Brien.zip",command)
+        self.assertIn("-LiteralPath",command)
 
-    def test_email_embeds_full_command_text(self):
-        email = reference_email("001", "Example", 2, "https://example.org",
-                                "Investigator", Path("package.zip"), "1.2", "a"*64)
-        self.assertIn("Intended case folder: 001 - Example", email)
-        self.assertIn("Preparation ZIP SHA-256: " + "A"*64, email)
-        self.assertIn("SOP Version: 1.2", email)
-        self.assertIn("Briefly visually review", email)
-        for heading, filename, guidance in COMMANDS:
-            self.assertIn(filename, email)
-            self.assertIn(heading, email)
-            self.assertIn(guidance, email)
-            content = (Path(__file__).resolve().parents[1] / "command_templates" / filename).read_text(encoding="utf-8")
-            self.assertIn(render_command(content, filename, '001 - Example', 'package.zip', 'a'*64), email)
-        self.assertNotIn("02_inspect_zip.txt", email)
-        self.assertNotIn("07_acquisition_time.txt", email)
-        self.assertIn("enter S or Start", email)
-        self.assertIn("enter E or End", email)
-        self.assertIn("Clock_Sync_", email)
+    def test_new_email_and_all_commands(self):
+        email=reference_email("001","Example","PKG-002",
+            [(4,"https://example.org"),(5,"https://social.example")],
+            "Investigator",Path("001 - Example.zip"),"1.4","a"*64)
+        self.assertIn("Preparation Package ID: PKG-002",email)
+        self.assertIn("ACQ-004",email)
+        self.assertIn("ACQ-005",email)
+        self.assertIn("Preparation ZIP SHA-256: "+"A"*64,email)
+        self.assertIn("Downloads\\001 - Example.zip",email)
+        self.assertIn("Downloads\\001 - Example",email)
+        self.assertNotIn("Defender",email)
+        self.assertNotIn("Briefly visually",email)
+        self.assertNotIn("Close Outlook",email)
+        self.assertIn("00_Shared/SESSION",email)
+        for heading,filename,_guidance in COMMANDS:
+            self.assertIn(heading,email)
+            self.assertIn(filename,email)
+            content=(Path(__file__).resolve().parents[1]/"command_templates"/filename).read_text(encoding="utf-8")
+            self.assertIn(render_command(content,filename,"001 - Example","001 - Example.zip","a"*64),email)
 
-    def test_missing_command_fails_closed(self):
+    def test_defaults_and_prepared_hash(self):
+        zipScript=Path("command_templates/01_verify_zip.txt").read_text(encoding="utf-8")
+        rendered=render_command(zipScript,"01_verify_zip.txt","001 - O'Brien",
+                                "001 - O'Brien.zip","a"*64)
+        self.assertIn("Join-Path (Join-Path $env:USERPROFILE 'Downloads') '001 - O''Brien.zip'",rendered)
+        self.assertIn("$expected = '"+"A"*64+"'",rendered)
+        self.assertIn("Not found: $defaultPath",rendered)
+        clock=Path("command_templates/03_clock.txt").read_text(encoding="utf-8")
+        self.assertIn("Hunchly Desktop",clock)
+        self.assertIn("SESSION-",clock)
+        self.assertIn("Clock_Sync_End.txt",clock)
+        self.assertIn("Environment.txt",clock)
+        self.assertIn("'s','start'",clock)
+        self.assertIn("'e','end'",clock)
+        self.assertNotIn("Excel.Application",clock)
+        manifest=Path("command_templates/04_manifest.txt").read_text(encoding="utf-8")
+        self.assertIn("Session_References.csv",manifest)
+        destination=Path("command_templates/05_verify_evidence.txt").read_text(encoding="utf-8")
+        self.assertIn("Session_References.csv",destination)
+
+    def test_missing_template_fails_closed(self):
         with TemporaryDirectory() as tmp:
-            with self.assertRaises(FileNotFoundError):
-                command_sections(tmp)
+            with self.assertRaises(FileNotFoundError): command_sections(tmp)
 
-    def test_no_inventory_inspection_command(self):
-        self.assertNotIn("02_inspect_zip.txt", [name for _, name, _ in COMMANDS])
+    def test_safe_extract_collision_guard(self):
+        content=Path("command_templates/02_extract_zip.txt").read_text(encoding="utf-8")
+        for token in ("ExtractToDirectory","ZIP_Extraction_","Refusing overwrite",
+                      "Existing file/path collision","Move-Item","SHA256"):
+            self.assertIn(token,content)
 
-    def test_single_clock_command_and_no_excel_automation(self):
-        filenames = [name for _, name, _ in COMMANDS]
-        self.assertEqual(filenames.count("03_clock.txt"), 1)
-        self.assertNotIn("07_acquisition_time.txt", filenames)
-        command = (Path(__file__).resolve().parents[1] / "command_templates" / "03_clock.txt").read_text(encoding="utf-8")
-        for token in ("'s','start'", "'e','end'", "Clock_Sync_", "06_Acquisition_Logs", "time.nist.gov", "Out-File", "-NoClobber"):
-            self.assertIn(token, command)
-        self.assertNotIn("Excel.Application", command)
-        self.assertNotIn("Acquisition_Start_", command)
-
-    def test_email_defaults_and_escaping(self):
-        email = reference_email("001", "O'Brien", 2, "https://example.org",
-                                "Investigator", Path("package.zip"), "1.2", "a"*64)
-        self.assertIn("'001 - O''Brien'", email)
-        self.assertIn("'package.zip'", email)
-        self.assertIn("'package'", email)
-        self.assertIn("$expected = '" + "A"*64 + "'", email)
-        self.assertIn('Not found: $defaultPath', email)
-        self.assertIn("Read-Host 'Reference MANIFEST SHA-256 from Outlook'", email)
+if __name__=="__main__":
+    unittest.main()

@@ -10,7 +10,8 @@ from PySide6.QtWidgets import (
     QHeaderView)
 from app.config import load_config
 from app.database import Registry
-from app.package import build, safe_name, validate_url
+from app.package import build_batch, safe_name
+from app.url_extract import extract_urls
 from app.sop import highest_released_sop
 from app.transfer import hash_command, normalize_hash, package_sop, reference_email
 
@@ -39,11 +40,20 @@ class AdminWindow(QMainWindow):
         add.clicked.connect(self.add_case)
         case_row.addWidget(add)
         layout.addWidget(case_box)
-        form_box = QGroupBox("New acquisition")
+        form_box = QGroupBox("New preparation package")
         form = QFormLayout(form_box)
-        self.url = QLineEdit()
-        self.url.setPlaceholderText("https://example.com/")
-        form.addRow("Target URL",self.url)
+        self.raw_urls = QPlainTextEdit()
+        self.raw_urls.setPlaceholderText("Paste emails, research notes, or any text containing URLs.")
+        self.raw_urls.setMaximumHeight(120)
+        form.addRow("Paste research text", self.raw_urls)
+        self.review_urls = QPlainTextEdit()
+        self.review_urls.setPlaceholderText("Extracted URLs appear here; edit one URL per line before preparing.")
+        self.review_urls.setMaximumHeight(110)
+        extract_button = QPushButton("Extract URLs for review")
+        extract_button.clicked.connect(self.extract)
+        form.addRow("", extract_button)
+        form.addRow("Review URLs (editable)", self.review_urls)
+        self.raw_urls.textChanged.connect(self.review_urls.clear)
         self.investigator = QLineEdit(self.config.get("investigator",""))
         self.investigator.setReadOnly(True)
         self.investigator.setPlaceholderText("Set investigator in config.json")
@@ -102,7 +112,7 @@ class AdminWindow(QMainWindow):
         self.copy_mail_button = QPushButton("Copy complete Outlook email")
         self.copy_mail_button.clicked.connect(self.copy_email)
         output_layout.addWidget(self.copy_mail_button)
-        transfer = QLabel("4. Upload only the hashed ZIP via pCloud. On the preservation laptop, verify using emailed PowerShell, scan with Defender, extract, briefly review files and follow the packaged SOP.")
+        transfer = QLabel("4. Upload only the hashed ZIP via pCloud. On the preservation laptop, verify using emailed PowerShell, safely extract into Downloads, and follow the packaged SOP.")
         transfer.setWordWrap(True)
         output_layout.addWidget(transfer)
         self.copy_hash_button.setEnabled(False)
@@ -181,13 +191,19 @@ class AdminWindow(QMainWindow):
             return
         QGuiApplication.clipboard().setText(email)
 
+    def extract(self):
+        urls = extract_urls(self.raw_urls.toPlainText())
+        self.review_urls.setPlainText("\n".join(urls))
+        if not urls:
+            QMessageBox.information(self, "No links found",
+                                    "Paste URLs or recognizable web addresses, then review the extracted list.")
+
     def prepare(self):
         selected = self.selected_case()
         if selected is None:
-            QMessageBox.warning(self,"Case required","Select an existing case before preparing a ZIP")
+            QMessageBox.warning(self, "Case required", "Select an existing case before preparing a ZIP")
             return
-        case,name = selected
-        url = self.url.text().strip()
+        case, name = selected
         destination = self.destination.text().strip()
         investigator = self.investigator.text().strip()
         self.transfer_context = None
@@ -197,28 +213,54 @@ class AdminWindow(QMainWindow):
         self.copy_hash_button.setEnabled(False)
         self.copy_mail_button.setEnabled(False)
         self.instructions.clear()
-        number = None
+        package_id, acquisitions = None, []
         try:
-            if not destination: raise ValueError("Choose the output folder")
-            if not investigator: raise ValueError("Set investigator in config.json first")
-            validate_url(url)
+            if not destination:
+                raise ValueError("Choose the output folder")
+            if not investigator:
+                raise ValueError("Set investigator in config.json first")
+            if not self.review_urls.toPlainText().strip():
+                self.extract()
+            urls = extract_urls(self.review_urls.toPlainText())
+            if not urls:
+                raise ValueError("No valid HTTP(S) URLs found")
+            # Only create a batch after the investigator has reviewed all URLs.
+            preview = "\n".join(urls)
+            if QMessageBox.question(self, "Confirm target URLs",
+                    f"Prepare {len(urls)} acquisition(s)?\n\n{preview}",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
+            existing = {url for _number, url, _status, _path in self.registry.rows(case)}
+            duplicates = [url for url in urls if url in existing]
+            if duplicates and QMessageBox.question(self, "Previously registered links",
+                    "These URLs already appear under this case:\n\n" +
+                    "\n".join(duplicates) + "\n\nCreate new acquisitions intentionally?",
+                    QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+                return
             highest_released_sop()
-            number = self.registry.reserve(case,url)
-            package = build(destination,case,name,number,url,investigator)
-            self.registry.status(case,number,"Prepared",str(package))
+            package_id, acquisitions = self.registry.reserve_batch(case, urls)
+            package = build_batch(destination,case,name,acquisitions,investigator,package_id)
+            self.registry.package_status(case,package_id,"Prepared",str(package))
+            for number,_url in acquisitions:
+                self.registry.status(case,number,"Prepared",str(package))
             self.registry.set("last_case",f"{case} — {name}")
             self.registry.set("output",destination)
-            self.transfer_context = (case,name,number,url,investigator,package,package_sop(package))
+            self.transfer_context = (case,name,package_id,acquisitions,investigator,package,package_sop(package))
             self.last_hash = hash_command(package)
-            self.instructions.setPlainText(f"ZIP: {package}\nIntended case folder: {case} - {name}\nFollow steps 1–4 below.")
+            self.instructions.setPlainText(
+                f"ZIP: {package}\nPackage {package_id}; acquisitions: " +
+                ", ".join(f"ACQ-{n:03d}" for n,_ in acquisitions) +
+                "\nFollow steps 1–4 below.")
             self.copy_hash_button.setEnabled(True)
             self.digest.setEnabled(True)
             self.refresh_history()
         except Exception as exc:
-            if number is not None:
-                self.registry.status(case,number,"Preparation failed")
+            if package_id is not None:
+                self.registry.package_status(case,package_id,"Preparation failed")
+                for number,_url in acquisitions:
+                    self.registry.status(case,number,"Preparation failed")
                 self.refresh_history()
-            QMessageBox.warning(self,"Preparation failed",str(exc))
+            QMessageBox.warning(self, "Preparation failed", str(exc))
 
     def update_status(self):
         selected = self.selected_case()

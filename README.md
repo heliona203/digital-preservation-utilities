@@ -1,38 +1,29 @@
-# Digital Preservation Utilities 2.3
+# Digital Preservation Utilities 2.5
 
-This PySide6 application is for the regular administrative Windows computer only. It prepares numbered ZIPs and an Outlook reference email; it does not capture evidence, execute PowerShell, visit target sites or transfer files. No Python is needed on the preservation laptop.
+An administrative-only PySide6 tool for preparing subject-level batches of online-content preservation acquisitions. The admin application does not visit target URLs, capture evidence, execute PowerShell, or transfer files. On the dedicated preservation Windows workstation, use **native PowerShell only**; no Python installation or Excel automation is necessary.
 
-## Preparation
+## Administrative preparation
 
-1. Install Python 3.10+, then install requirements with python -m pip install -r requirements.txt.
-2. Copy config.example.json to the gitignored config.json. Enter the investigator and optionally a default ZIP save directory.
-3. Launch using launch.cmd. Select or create a case, enter the target URL, choose the ZIP output directory and click Prepare ZIP.
-4. A single ZIP appears directly in the selected directory. Its filename includes the case number, acquisition ID, hostname and preparation date. No outer case folder is created.
-5. Copy the generated hash command and run it manually in native Windows PowerShell. Paste the resulting SHA-256 into the utility for FORMAT VALIDATION ONLY.
-6. Click Copy complete Outlook email. The email includes case identifiers, the ZIP reference hash, the intended case folder, the package preparation commit and the COMPLETE CONTENTS of the native PowerShell command templates from command_templates. Send the email via Outlook to the designated custodian.
-7. Upload only the original hashed ZIP to approved pCloud storage.
+1. Install Python 3.10+ and `pip install -r requirements.txt`. Copy `config.example.json` to gitignored `config.json`, setting the investigator and optional default output directory. Launch `launch.cmd`.
+2. Select or create a case. Paste arbitrary research notes, emails or multiple links into the input area and choose **Extract URLs for review**. Edit the extracted list (one HTTP(S) link per line) and confirm before preparation. The parser accepts scheme URLs, `www.` and bare domains; it preserves links without visiting them.
+3. Existing URLs registered under that case trigger an explicit confirmation to permit intentional re-acquisition. Each preparation allocates a new `PKG-###` and one `ACQ-###` per URL, without reusing cancelled/failed IDs.
+4. **Prepare ZIP** creates `<output>/Case Number - Case Name/PKG-###/Case Number - Case Name.zip`. The ZIP itself contains the subject folder, package-scoped preparation records in `00_Shared/Preparation/PKG-###`, and only the new `ACQ-###` folders. Each acquisition contains its own `06_Acquisition_Logs/Acquisition_Session_Record.xlsx` and prepared SOP.
+5. Independently run the displayed native PowerShell ZIP-hash command on the administrative computer. Paste the SHA-256 into the app for **format validation only**, then copy the full Outlook reference email with all PowerShell commands and the reference hash. Transfer only the original ZIP using approved pCloud procedures.
 
-## Acquisition laptop
+## Preservation workstation: Downloads-based workflow
 
-Routine acquisition uses Hunchly, OBS, Chrome DevTools (sanitized HAR) and native downloads as applicable. Packet capture is outside this workflow. Folder numbering retains a gap to preserve existing paths. For older acquisitions, retain and use their original SOP and emailed commands.
+1. Save the ZIP to `Downloads/Case Number - Case Name.zip`. If a prior preparation ZIP of the same name is present, **archive the old verified ZIP by package ID without overwriting** before downloading another. The verifier defaults to Downloads and requests a full path if missing.
+2. Independently verify the ZIP SHA-256 against the Outlook reference; preserve its timestamped PASS/FAIL log. Stop if it fails.
+3. Run the emailed **safe-extraction** PowerShell command, which rechecks the hash, stages extraction, checks archive paths and existing filesystem paths, and merges new folders into `Downloads/Case Number - Case Name/`. Never overwrite previous `ACQ-###` data or `00_Shared` records. On a collision, stop and investigate; do not force extraction.
+4. Run the combined session command **S** at the beginning of each overall preservation work session. It creates `00_Shared/SESSION-###/Environment.txt` and `Clock_Sync_Start.txt`, including Hunchly desktop/Chrome extension, application versions, network configuration and time-source checks. Run **E** when ending the work session to save `Clock_Sync_End.txt`. Each new session needs a new S run; unclosed sessions are flagged, not silently ended. Review detection and clock errors.
+5. Collect approved evidence using Hunchly, OBS, sanitized HAR and native downloads in the corresponding ACQ folders. A single session can cover multiple acquisitions; an acquisition can cover multiple sessions. **Manually** fill the relevant work session IDs and times in the Excel workbook for each acquisition.
+6. Save and close finalized evidence and workbook, then generate the per-ACQ `SHA256_Manifest.csv` with the emailed command. Identify all applicable SESSION IDs when prompted. It hashes an acquisition's `Session_References.csv`, which in turn binds the specific shared environment/start/end logs by SHA-256. A new session does not change past manifests.
+7. Email the manifest SHA-256 separately. Transfer each ACQ and the referenced shared SESSION directories together, retaining the subject directory hierarchy. At the destination, select the transferred ACQ folder and verify all ACQ files and its session references against the separately emailed manifest digest.
 
-1. Download ZIP and independently verify its SHA-256 against the emailed reference using the emailed native PowerShell command. Verification automatically saves a timestamped PASS/FAIL text log beside the ZIP. Do not continue after failure.
-2. Scan with Microsoft Defender, extract to a new folder, briefly visually review administrative files and confirm the evidence folders are empty. No separate scripted archive inventory inspection is required.
-3. Use the emailed environment command to record Windows, network and best-effort software versions. NOT DETECTED indicates an unresolved version rather than absence. Run the emailed 03_clock.txt command when you begin a preservation work session (S/Start), and again when you finish it (E/End). Each run saves a non-overwriting Clock_Sync_Start/End log to 06_Acquisition_Logs, containing local/UTC session time and clock checks; it does not alter or independently certify the clock.
-4. Close Outlook/pCloud before collection and collect with approved acquisition tools. Repeat the clock command for additional sessions, and manually enter session times into the workbook. Hunchly captures supply individual capture timestamps. No separate acquisition-time command or automatic Excel update is used. Record exceptions in the workbook.
-5. Save/close the finalized workbook and all outputs. Generate SHA-256_Manifest.csv via emailed PowerShell. It includes the finalized workbook, preparation materials and all prior logs as well as evidence.
-6. Send the MANIFEST SHA-256 to the custodian via a separate Outlook email. Transfer completed materials and verify at the destination using the emailed native PowerShell command. Destination verification saves a PASS/FAIL log.
+The Excel workbook contains three sheets: **Session Information**, **Procedural Checklist** (beginning with record start clock), and **Notes**. Environment details are not manually duplicated into Excel. Source Hunchly evidence spanning several targets must be cross-referenced honestly, not duplicated as if independently captured.
 
-The manifest cannot include itself, and subsequent manifest-generation and destination verification logs are outside that snapshot; retain them separately and make a further integrity checkpoint if needed. Commands are TEXT ONLY and must be reviewed before being pasted into native PowerShell. All generated administrative logs are editable, not tamperproof.
+## Safeguards
 
-## Automatic SOP selection
+PowerShell scripts are emitted as full text in the Outlook email; review before running. Logs are editable records and clocks are not independently certified. Hashes verify byte identity, **not** authenticity, investigator conduct, or admissibility. Avoid TLS secrets and remove sensitive HAR tokens. Legacy ZIPs/workbooks retain their original SOP and matching commands: do not use the new safe-extraction procedure on old layouts.
 
-The application automatically selects the highest numeric released docs/SOP/SOP_vN.N.md (numeric version ordering; drafts excluded), copies the exact file to the ZIP and records its version in Excel. Missing released SOP blocks preparation. Do not alter previous released versions.
-
-## Database migration
-
-Initial migration backs up legacy SQLite before removing Description and Scope; records and statuses remain. Planned Date is not created. Local registry data and configuration are not committed. Previous ZIPs and workbooks are unchanged.
-
-## Validation
-
-Before client use, independently review command templates and test ZIP verification, software detection, clock comparison, manifest generation and destination verification on Windows with dummy materials. See docs/VALIDATION.md. Hash agreement proves file equality, not webpage authenticity, certified timestamps or legal admissibility. Do not capture TLS secrets; inspect sanitized HAR exports for residual sensitive information.
+The application selects the highest numeric released `docs/SOP/SOP_vN.N.md` automatically (currently 1.4). The original `templates/Acquisition_Session_Record.xlsx` remains unchanged for legacy acquisitions; the updated maintained workbook is `templates/Acquisition_Session_Record_v2.xlsx`. Before client use, exercise extraction, clock/session state management, tool detection, manifest and destination checks on an actual Windows workstation using dummy data.

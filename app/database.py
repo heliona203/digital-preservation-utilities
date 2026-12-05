@@ -1,4 +1,4 @@
-"""Administrative SQLite registry; not an immutable forensic audit trail."""
+"""Administrative SQLite registry, not an immutable forensic audit trail."""
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +32,11 @@ class Registry:
                     key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS events (
                     case_number TEXT, number INTEGER, time TEXT, detail TEXT);
+                CREATE TABLE IF NOT EXISTS packages (
+                    case_number TEXT NOT NULL REFERENCES cases(number),
+                    number INTEGER NOT NULL, prepared TEXT NOT NULL,
+                    status TEXT NOT NULL, path TEXT NOT NULL DEFAULT '',
+                    PRIMARY KEY(case_number, number));
             """)
             existing = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='acquisitions'").fetchone()
         if not existing:
@@ -45,7 +50,6 @@ class Registry:
             columns = [row[1] for row in db.execute("PRAGMA table_info(acquisitions)")]
         if "description" not in columns and "scope" not in columns:
             return
-        # Make a consistent backup before any destructive schema change.
         backup = self.path.with_name(self.path.name + ".pre-simplification.bak")
         if backup.exists():
             backup = self.path.with_name(self.path.name + "." +
@@ -53,12 +57,9 @@ class Registry:
         source = sqlite3.connect(self.path)
         try:
             destination = sqlite3.connect(backup)
-            try:
-                source.backup(destination)
-            finally:
-                destination.close()
-        finally:
-            source.close()
+            try: source.backup(destination)
+            finally: destination.close()
+        finally: source.close()
         with self.connect() as db:
             db.execute("""CREATE TABLE acquisitions_new (
                 case_number TEXT REFERENCES cases(number), number INTEGER,
@@ -76,7 +77,7 @@ class Registry:
 
     def add_case(self, number, name):
         with self.connect() as db:
-            db.execute("INSERT INTO cases VALUES (?,?)", (number,name))
+            db.execute("INSERT INTO cases VALUES (?,?)", (number, name))
 
     def get(self, key, default=""):
         with self.connect() as db:
@@ -85,7 +86,7 @@ class Registry:
 
     def set(self, key, value):
         with self.connect() as db:
-            db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key,value))
+            db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, value))
 
     def reserve(self, case, url):
         with self.connect() as db:
@@ -95,6 +96,28 @@ class Registry:
                 (case_number,number,url,prepared,status,package) VALUES (?,?,?,?,?,?)""",
                 (case,number,url,utc(),"Reserved",""))
             return number
+
+    def reserve_batch(self, case, urls):
+        """Atomically allocate unique acquisition and package IDs; never reuse."""
+        if not urls or len(urls) != len(set(urls)):
+            raise ValueError("Provide at least one distinct URL")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            p = db.execute("SELECT COALESCE(MAX(number),0)+1 FROM packages WHERE case_number=?", (case,)).fetchone()[0]
+            number = db.execute("SELECT COALESCE(MAX(number),0)+1 FROM acquisitions WHERE case_number=?", (case,)).fetchone()[0]
+            db.execute("INSERT INTO packages VALUES (?,?,?,?,?)", (case,p,utc(),"Reserved",""))
+            acquisitions = []
+            for url in urls:
+                db.execute("INSERT INTO acquisitions VALUES (?,?,?,?,?,?)", (case,number,url,utc(),"Reserved",""))
+                acquisitions.append((number,url))
+                number += 1
+            return f"PKG-{p:03d}", acquisitions
+
+    def package_status(self, case, package_id, status, path=""):
+        number = int(package_id.removeprefix("PKG-"))
+        with self.connect() as db:
+            db.execute("UPDATE packages SET status=?,path=? WHERE case_number=? AND number=?",
+                       (status,path,case,number))
 
     def status(self, case, number, status, package=None):
         with self.connect() as db:
