@@ -1,9 +1,19 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from app.transfer import normalize_hash, hash_command, reference_email, command_sections, render_command, COMMANDS
+from app.transfer import normalize_hash, hash_command, reference_email, command_sections, render_command, COMMANDS, package_sop, package_commit
 
 class TransferTests(unittest.TestCase):
+    def test_package_metadata_without_sop_file(self):
+        from zipfile import ZipFile
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "case.zip"
+            with ZipFile(path, "w") as archive:
+                archive.writestr("001 - Example/00_Shared/PKG-001/Package_Information.txt",
+                                 "SOP Version: 1.5\nGit Commit: abc123\n")
+            self.assertEqual(package_sop(path), "1.5")
+            self.assertEqual(package_commit(path), "abc123")
+
     def test_hash_format(self):
         self.assertEqual(normalize_hash("a"*64+"\n"),"A"*64)
         for value in ("","a"*63,"g"*64,"a"*65):
