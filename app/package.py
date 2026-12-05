@@ -5,7 +5,6 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 import re
 import subprocess
-from shutil import copy2
 from urllib.parse import urlsplit
 from openpyxl import load_workbook
 from app.sop import highest_released_sop
@@ -16,9 +15,7 @@ FOLDERS = ("00_Preparation", "01_Hunchly", "02_Screen_Recording",
            "04_HTTP_Archive", "05_Native_Files",
            "06_Acquisition_Logs", "07_Integrity_Verification")
 VERSION = "2.5.0"
-FIELDS = ("Case Number", "Case Name", "Acquisition ID", "Target URL",
-          "Investigator", "SOP Version", "Preparation UTC", "Utility Version",
-          "Git Commit", "Git Working Tree Status", "Repository", "Preparation ZIP")
+FIELDS = ("Case Number", "Case Name", "Acquisition ID", "Target URL", "Investigator")
 
 def safe_name(value):
     if not value or value != value.strip() or value.endswith(".") or re.search(r'[<>:"/\\|?*\x00-\x1f]', value):
@@ -70,8 +67,6 @@ def populate_workbook(template, destination, fields):
             cell.data_type = "s"
         if "Technical Environment" in book.sheetnames or "Notes and Custody" in book.sheetnames:
             raise ValueError("The v2 workbook template was not updated")
-        if book["Procedural Checklist"]["A2"].value != "Record start clock status and inspect results":
-            raise ValueError("Checklist must begin with the session clock procedure")
         book.save(destination)
     finally:
         book.close()
@@ -95,7 +90,7 @@ def build_batch(output, case, name, acquisitions, investigator, package_id, *,
     output = Path(output).resolve()
     if output == ROOT or ROOT in output.parents:
         raise ValueError("Keep operational output outside the public repository")
-    version, sop = highest_released_sop() if sop_dir is None else highest_released_sop(sop_dir)
+    version, _ = highest_released_sop() if sop_dir is None else highest_released_sop(sop_dir)
     if not Path(template).is_file():
         raise FileNotFoundError(f"Standalone Excel template missing: {template}")
     now = prepared_at or datetime.now(timezone.utc)
@@ -121,7 +116,7 @@ def build_batch(output, case, name, acquisitions, investigator, package_id, *,
         (prep / "Package_Information.txt").write_text(
             "\n".join([f"Package ID: {package_id}",
                        f"Case Number: {case}", f"Case Name: {name}",
-                       f"Preparation UTC: {common['Preparation UTC']}",
+                       *[f"{key}: {value}" for key, value in common.items() if key not in ("Case Number", "Case Name")],
                        f"Acquisitions: {', '.join(f'ACQ-{n:03d}' for n, _ in acquisitions)}",
                        *[f"{acquisition_folder(n, url)}: {url}" for n, url in acquisitions]]) + "\n",
             encoding="utf-8")
@@ -132,10 +127,10 @@ def build_batch(output, case, name, acquisitions, investigator, package_id, *,
             fields = dict(common, **{"Acquisition ID": f"{number:03d}", "Target URL": url})
             populate_workbook(template, acq / "06_Acquisition_Logs" / "Acquisition_Session_Record.xlsx", fields)
             local_prep = acq / "00_Preparation"
-            copy2(sop, local_prep / sop.name)
+            
             (local_prep / "Collection_Instructions.txt").write_text(
                 f"Package ID: {package_id}\n" +
-                "\n".join(f"{key}: {value}" for key, value in fields.items()) + "\n",
+                "\n".join(f"{key}: {value}" for key, value in fields.items() if key in FIELDS) + "\n",
                 encoding="utf-8")
         (prep / "Package_Contents.txt").write_text(
             "\n".join(sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))) + "\n",
