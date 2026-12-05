@@ -82,7 +82,7 @@ class Tests(unittest.TestCase):
                         self.assertEqual([info.cell(n,1).value for n in range(2,7)],list(FIELDS))
                         self.assertEqual(info["B5"].value,url)
                         self.assertIn("SOP Version: 1.5", archive.read(prefix+"00_Shared/PKG-001/Package_Information.txt").decode("utf-8"))
-                        self.assertIn(prefix+"00_Shared/PKG-001/SOP_v1.5.md",names)
+                        self.assertNotIn(prefix+"00_Shared/PKG-001/SOP_v1.5.md",names)
                         self.assertEqual(info["A10"].value,"Applicable SESSION IDs (comma-separated)")
                         self.assertIsNone(info["A16"].value)
                         self.assertIsNone(info["A17"].value)
@@ -91,8 +91,7 @@ class Tests(unittest.TestCase):
                         self.assertEqual(notes["H1"].value,"Session notes")
                         self.assertIsNone(notes["I1"].value)
                         self.assertIsNone(notes["J1"].value)
-                        self.assertEqual(wb["Procedural Checklist"]["A2"].value,
-                                         "Record start clock status and inspect results")
+                        self.assertNotIn("Record start clock status and inspect results", [c.value for c in wb["Procedural Checklist"]["A"]])
                         self.assertEqual(wb["Notes"]["B1"].value,"Note")
                     finally: wb.close()
             with self.assertRaises(FileExistsError):
