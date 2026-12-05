@@ -1,33 +1,55 @@
-# Run on the destination after manual transfer. Compare manifest digest
-# separately against the original emailed reference before trusting its rows.
+# Independently verify destination contents against the manifest digest from Outlook.
+# Post-manifest generation/verification logs are outside the sealed snapshot.
 & {
-    $ErrorActionPreference = 'Stop'
-    $root = (Get-Item -LiteralPath (Read-Host 'Session directory')).FullName
-    $folders = @('01_Hunchly','02_Screen_Recording','03_Network_Capture','04_HTTP_Archive','05_Native_Files','06_Acquisition_Logs')
-    # Enumerate explicitly, including hidden files. Reject reparse points
-    # before descending into a directory.
-    function Get-SafeFiles($directory) {
-        $item = Get-Item -LiteralPath $directory -Force
-        if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unsafe directory: $directory" }
-        foreach ($child in Get-ChildItem -LiteralPath $directory -Force) {
-            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point: $child" }
-            if ($child.PSIsContainer) { Get-SafeFiles $child.FullName } else { $child }
-        }
+  $ErrorActionPreference = 'Stop'
+  $root = (Get-Item -LiteralPath (Read-Host 'Destination acquisition directory').Trim().Trim('"')).FullName
+  $expected = (Read-Host 'Reference MANIFEST SHA-256 from Outlook').Trim()
+  $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ')
+  $log = Join-Path $root "07_Integrity_Verification\Evidence_Verification_$stamp.txt"
+  $report = @("UTC: $([DateTime]::UtcNow.ToString('o'))", "Computer: $env:COMPUTERNAME", "Destination: $root")
+  function Safe-Files($dir) {
+    $parentItem = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
+    if (!$parentItem.PSIsContainer -or ($parentItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unsafe directory: $dir" }
+    foreach ($item in Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop) {
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point: $($item.FullName)" }
+      if ($item.PSIsContainer) { Safe-Files $item.FullName } else { $item }
     }
-    $files = @(foreach ($folder in $folders) {
-        Get-SafeFiles (Join-Path $root $folder) | Where-Object {
-            $_.FullName -ne (Join-Path $root '06_Acquisition_Logs\Acquisition_Session_Record.xlsx')
-        }
-    })
+  }
+  function Post-Manifest($relative) {
+    return ($relative -match '^07_Integrity_Verification[\\/]((SHA256_Manifest\.csv)|(Manifest_Generation_.*\.txt)|(Manifest_SHA256_.*\.txt)|(Evidence_Verification_.*\.txt))$')
+  }
+  $ok = $false
+  try {
     $manifest = Join-Path $root '07_Integrity_Verification\SHA256_Manifest.csv'
-    $expected = (Read-Host 'Reference manifest SHA-256').Trim()
-    if ($expected -notmatch '^[0-9a-fA-F]{64}$' -or (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash -ne $expected) { throw 'Manifest digest mismatch' }
-    $rows = @(Import-Csv -LiteralPath $manifest)
+    if ($expected -notmatch '^[0-9a-fA-F]{64}$') { throw 'Invalid manifest reference hash' }
+    $digest = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($digest -ne $expected) { throw 'Manifest SHA-256 mismatch' }
+    $rows = @(Import-Csv -LiteralPath $manifest -ErrorAction Stop)
+    if (!$rows.Count) { throw 'Manifest contains no rows' }
+    $folders = @('00_Preparation','01_Hunchly','02_Screen_Recording','03_Network_Capture','04_HTTP_Archive','05_Native_Files','06_Acquisition_Logs','07_Integrity_Verification')
+    $files = @(foreach ($folder in $folders) { Safe-Files (Join-Path $root $folder) })
+    $files = @($files | Where-Object { !(Post-Manifest $_.FullName.Substring($root.Length+1)) })
     $paths = @($files | ForEach-Object { $_.FullName.Substring($root.Length+1) })
-    if (!$rows.Count -or $rows.Count -ne $paths.Count -or (Compare-Object $paths @($rows.RelativePath))) { throw 'Missing or unexpected files' }
+    $rowPaths = @($rows | ForEach-Object { $_.RelativePath })
+    if ($paths.Count -ne $rowPaths.Count -or (Compare-Object -ReferenceObject $paths -DifferenceObject $rowPaths)) { throw 'Missing, duplicated or extra file paths' }
     foreach ($row in $rows) {
-        $file = $files | Where-Object { $_.FullName.Substring($root.Length+1) -eq $row.RelativePath }
-        if (@($file).Count -ne 1 -or $file.Length -ne [long]$row.SizeBytes -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne $row.SHA256) { throw "Mismatch: $($row.RelativePath)" }
+      $matching = @($files | Where-Object { $_.FullName.Substring($root.Length+1) -ceq $row.RelativePath })
+      if ($matching.Count -ne 1) { throw "Ambiguous or missing file: $($row.RelativePath)" }
+      if ($matching[0].Length -ne [long]$row.SizeBytes) { throw "Size mismatch: $($row.RelativePath)" }
+      $hash = (Get-FileHash -LiteralPath $matching[0].FullName -Algorithm SHA256 -ErrorAction Stop).Hash
+      if ($hash -ne $row.SHA256) { throw "Hash mismatch: $($row.RelativePath)" }
     }
-    Write-Host "PASS: $($rows.Count) files match"
+    $report += 'Result: PASS'
+    $report += "Files verified: $($rows.Count)"
+    $report += "Manifest SHA-256: $digest"
+    $ok = $true
+  } catch {
+    $report += 'Result: FAIL'
+    $report += "Error: $($_.Exception.Message)"
+  } finally {
+    $report | Out-File -LiteralPath $log -NoClobber -Encoding UTF8
+    Get-Content -LiteralPath $log
+    Write-Host "Saved destination verification log: $log"
+  }
+  if (!$ok) { throw 'Destination verification failed: review saved log' }
 }

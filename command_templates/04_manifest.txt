@@ -1,32 +1,57 @@
-# Close all evidence files and Excel before running. Never overwrite a manifest.
+# Close Excel and all collection outputs before running. No files may change after hashing.
+# Seals 00_Preparation and 01-07 evidence/admin directories, including the final workbook
+# and prior verification logs. Excludes only itself and records created after the seal.
 & {
-    $ErrorActionPreference = 'Stop'
-    $root = (Get-Item -LiteralPath (Read-Host 'Session directory')).FullName
-    $folders = @('01_Hunchly','02_Screen_Recording','03_Network_Capture','04_HTTP_Archive','05_Native_Files','06_Acquisition_Logs')
-    # Enumerate explicitly, including hidden files. Reject reparse points
-    # before descending into a directory.
-    function Get-SafeFiles($directory) {
-        $item = Get-Item -LiteralPath $directory -Force
-        if (!$item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unsafe directory: $directory" }
-        foreach ($child in Get-ChildItem -LiteralPath $directory -Force) {
-            if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point: $child" }
-            if ($child.PSIsContainer) { Get-SafeFiles $child.FullName } else { $child }
-        }
+  $ErrorActionPreference = 'Stop'
+  $root = (Get-Item -LiteralPath (Read-Host 'Extracted acquisition directory').Trim().Trim('"')).FullName
+  $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ')
+  $dir = Join-Path $root '07_Integrity_Verification'
+  $manifest = Join-Path $dir 'SHA256_Manifest.csv'
+  $log = Join-Path $dir "Manifest_Generation_$stamp.txt"
+  $report = @("UTC: $([DateTime]::UtcNow.ToString('o'))", "Computer: $env:COMPUTERNAME")
+  function Safe-Files($dir) {
+    $parentItem = Get-Item -LiteralPath $dir -Force -ErrorAction Stop
+    if (!$parentItem.PSIsContainer -or ($parentItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw "Unsafe directory: $dir" }
+    foreach ($item in Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop) {
+      if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Reparse point: $($item.FullName)" }
+      if ($item.PSIsContainer) { Safe-Files $item.FullName } else { $item }
     }
-    $files = @(foreach ($folder in $folders) {
-        Get-SafeFiles (Join-Path $root $folder) | Where-Object {
-            $_.FullName -ne (Join-Path $root '06_Acquisition_Logs\Acquisition_Session_Record.xlsx')
-        }
-    })
-    $manifest = Join-Path $root '07_Integrity_Verification\SHA256_Manifest.csv'
-    if (Test-Path -LiteralPath $manifest) { throw 'Manifest exists' }
-    if (!$files.Count) { throw 'No files' }
-    $rows = @(foreach ($file in ($files | Sort-Object FullName)) {
-        [PSCustomObject]@{RelativePath=$file.FullName.Substring($root.Length+1);SizeBytes=$file.Length;SHA256=(Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash}
+  }
+  function Post-Manifest($relative) {
+    return ($relative -match '^07_Integrity_Verification[\\/]((SHA256_Manifest\.csv)|(Manifest_Generation_.*\.txt)|(Manifest_SHA256_.*\.txt)|(Evidence_Verification_.*\.txt))$')
+  }
+  $ok = $false
+  try {
+    if (!(Test-Path -LiteralPath $dir -PathType Container)) { throw 'Missing integrity directory' }
+    if (Test-Path -LiteralPath $manifest) { throw 'Manifest already exists: do not overwrite' }
+    $folders = @('00_Preparation','01_Hunchly','02_Screen_Recording','03_Network_Capture','04_HTTP_Archive','05_Native_Files','06_Acquisition_Logs','07_Integrity_Verification')
+    $files = @(foreach ($folder in $folders) { Safe-Files (Join-Path $root $folder) })
+    $files = @($files | Where-Object { !(Post-Manifest $_.FullName.Substring($root.Length+1)) } | Sort-Object FullName)
+    if (!$files.Count) { throw 'No evidence or administrative files found' }
+    $rows = @(foreach ($file in $files) {
+      [PSCustomObject]@{
+        RelativePath = $file.FullName.Substring($root.Length+1)
+        SizeBytes = $file.Length
+        SHA256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
+      }
     })
     $rows | Export-Csv -LiteralPath $manifest -NoTypeInformation -NoClobber -Encoding UTF8
-    if (@(Import-Csv -LiteralPath $manifest).Count -ne $files.Count) { throw 'Manifest row count mismatch' }
-    Write-Host "Manifest contains $($files.Count) files"
-    # Send this manifest digest through Outlook, not the evidence contents.
-    Get-FileHash -LiteralPath $manifest -Algorithm SHA256
+    if (@(Import-Csv -LiteralPath $manifest).Count -ne $rows.Count) { throw 'Manifest row count mismatch' }
+    $digest = (Get-FileHash -LiteralPath $manifest -Algorithm SHA256 -ErrorAction Stop).Hash
+    $report += 'Result: PASS'
+    $report += "Files: $($rows.Count)"
+    $report += "Manifest: $manifest"
+    $report += "Manifest SHA-256: $digest"
+    $report += 'Excluded: manifest file and post-manifest generation/verification logs only'
+    $ok = $true
+  } catch {
+    $report += 'Result: FAIL'
+    $report += "Error: $($_.Exception.Message)"
+  } finally {
+    $report | Out-File -LiteralPath $log -NoClobber -Encoding UTF8
+    Get-Content -LiteralPath $log
+    Write-Host "Saved manifest log: $log"
+  }
+  if (!$ok) { throw 'Manifest creation failed; preserve partial output and review log' }
+  Write-Host 'Send the displayed MANIFEST SHA-256 to the custodian via Outlook.'
 }
