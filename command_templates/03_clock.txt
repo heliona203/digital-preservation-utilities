@@ -1,28 +1,57 @@
-# Run before and after acquisition. Read-only: does not synchronize or change the clock.
+# Run once when beginning and once when ending each preservation work session.
+# Read-only: checks clock status and compares against NIST; never changes the clock.
 & {
   $ErrorActionPreference = 'Stop'
-  $root = (Get-Item -LiteralPath (Read-Host 'Extracted acquisition directory').Trim().Trim('"')).FullName
-  $phase = (Read-Host 'Start or End').Trim()
-  if ($phase -cnotin @('Start','End')) { throw 'Enter Start or End' }
-  $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ')
-  $log = Join-Path $root "06_Acquisition_Logs\Clock_Sync_$($phase)_$stamp.txt"
-  $out = @("UTC: $([DateTime]::UtcNow.ToString('o'))", "Computer: $env:COMPUTERNAME", "Phase: $phase")
+  $root = (Get-Item -LiteralPath (Read-Host 'Extracted acquisition directory').Trim().Trim('"') -ErrorAction Stop).FullName
+  if (!(Test-Path -LiteralPath $root -PathType Container)) { throw 'Acquisition directory not found' }
+  $logDir = Join-Path $root '06_Acquisition_Logs'
+  if (!(Test-Path -LiteralPath $logDir -PathType Container)) { throw 'Missing 06_Acquisition_Logs directory' }
+  do {
+    $answer = (Read-Host 'Session event [S = Start, E = End]').Trim().ToLowerInvariant()
+    switch ($answer) {
+      { $_ -in @('s','start') } { $phase = 'Start'; break }
+      { $_ -in @('e','end') } { $phase = 'End'; break }
+      default { $phase = $null; Write-Host 'Please enter S, E, Start, or End.' }
+    }
+  } until ($phase)
+  $eventTime = [DateTimeOffset]::Now
+  $utc = $eventTime.ToUniversalTime()
+  $stamp = $utc.ToString('yyyyMMddTHHmmssfffffffZ')
+  $log = Join-Path $logDir "Clock_Sync_${phase}_$stamp.txt"
+  $out = @(
+    "Event: Session $phase",
+    "Session $phase (local): $($eventTime.ToString('o'))",
+    "Session $phase (UTC): $($utc.ToString('o'))",
+    "Computer: $env:COMPUTERNAME",
+    'Note: timestamps are workstation-reported, not independently certified.'
+  )
   try {
     $out += "Time zone: $((Get-TimeZone).Id)"
-    $out += 'Windows time service status:'
-    $out += (w32tm /query /status /verbose 2>&1 | Out-String)
-    $out += "Status exit code: $LASTEXITCODE"
-    $out += 'Time source:'
-    $out += (w32tm /query /source 2>&1 | Out-String)
-    $out += "Source exit code: $LASTEXITCODE"
-    $out += 'External NIST clock comparison (5 samples):'
-    $out += (w32tm /stripchart /computer:time.nist.gov /dataonly /samples:5 2>&1 | Out-String)
-    $out += "Comparison exit code: $LASTEXITCODE"
-    $out += 'Review the reported offsets and exit codes; a saved log is not automatically a pass.'
-  } catch { $out += "ERROR: $($_.Exception.Message)" }
-  finally {
-    $out | Out-File -LiteralPath $log -Encoding UTF8 -NoClobber
-    Get-Content -LiteralPath $log
+    $checks = @(
+      @{ Label='Windows time service status'; Arguments=@('/query','/status','/verbose'); ExitLabel='Status exit code' },
+      @{ Label='Time source'; Arguments=@('/query','/source'); ExitLabel='Source exit code' },
+      @{ Label='External NIST clock comparison (5 samples)'; Arguments=@('/stripchart','/computer:time.nist.gov','/dataonly','/samples:5'); ExitLabel='Comparison exit code' }
+    )
+    foreach ($check in $checks) {
+      $out += $check.Label + ':'
+      try {
+        # Native stderr on Windows PowerShell 5.1 may be promoted to an error.
+        # Collect stdout/stderr together and retain the real process exit code.
+        $result = & w32tm @($check.Arguments) 2>&1 | Out-String
+        $exitCode = $LASTEXITCODE
+        $out += $result.TrimEnd()
+        $out += "$($check.ExitLabel): $exitCode"
+      } catch {
+        $out += "ERROR: $($_.Exception.Message)"
+        $out += "$($check.ExitLabel): $LASTEXITCODE"
+      }
+    }
+    $out += 'Review reported offsets and exit codes; saving a log does not certify clock accuracy.'
+  } catch {
+    $out += "ERROR: $($_.Exception.Message)"
+  } finally {
+    $out | Out-File -LiteralPath $log -Encoding UTF8 -NoClobber -ErrorAction Stop
+    Get-Content -LiteralPath $log -ErrorAction Stop
     Write-Host "Saved clock log: $log"
   }
 }
