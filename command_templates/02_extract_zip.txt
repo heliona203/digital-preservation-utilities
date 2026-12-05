@@ -77,7 +77,6 @@
     $otherTop = @(Get-ChildItem -LiteralPath $stage -Force | Where-Object { $_.Name -cne $subjectName })
     if ($otherTop.Count) { throw 'Unexpected stage contents' }
     $targetSubject = Join-Path $downloads $subjectName
-    # IDs, not descriptive suffixes, define acquisition identity.
     $incomingIds = @{}
     foreach ($dir in @(Get-ChildItem -LiteralPath $stageSubject -Directory -Force | Where-Object { $_.Name -match '^ACQ-' })) {
       $id = ($dir.Name -split ' - ', 2)[0]
@@ -88,6 +87,68 @@
         if ($existingIds.Count) { throw "Existing acquisition ID collision: $id" }
       }
     }
+    # Preflight all files before moving anything, including hidden content.
+    foreach ($item in @(Get-Item -LiteralPath $stageSubject) + @(Get-ChildItem -LiteralPath $stageSubject -Force -Recurse)) {
+      Assert-NoReparse $item
+      $relative = $item.FullName.Substring($stage.Length + 1)
+      $dest = Join-Path $downloads $relative
+      if (Test-Path -LiteralPath $dest) {
+        $existing = Get-Item -LiteralPath $dest -Force -ErrorAction Stop
+        Assert-NoReparse $existing
+        if (!$item.PSIsContainer -or !$existing.PSIsContainer) {
+          throw "Existing file/path collision: $dest"
+        }
+      }
+    }
+    if (!(Test-Path -LiteralPath $targetSubject)) {
+      Move-Item -LiteralPath $stageSubject -Destination $targetSubject -ErrorAction Stop
+    } else {
+      Merge-PreparedTree $stageSubject $targetSubject
+    }
+    $merged = $true
+    $result = 'PASS'
+    $detail = "New paths merged without overwriting existing files: $targetSubject"
+  } catch {
+    $detail = $_.Exception.Message
+  } finally {
+    if ($merged -and (Test-Path -LiteralPath $stage)) {
+      Remove-Item -LiteralPath $stage -Recurse -Force
+    }
+    @("UTC: $([DateTime]::UtcNow.ToString('o'))", "Computer: $env:COMPUTERNAME",
+      "Package: $zip", "Reference SHA-256: $expected",
+      "Subject: $subjectName", "Result: $result", "Detail: $detail",
+      "Staging path (if retained after failure): $stage") |
+      Out-File -LiteralPath $log -Encoding UTF8 -NoClobber
+    Get-Content -LiteralPath $log
+    Write-Host "Saved extraction log: $log"
+  }
+  if ($result -ne 'PASS') { throw "Safe extraction failed: $detail" }
+}
+) {
+          throw "Unexpected ZIP top-level directory: $entryName"
+        }
+        if ($parts.Count -gt 2 -and $parts[1] -eq '00_Shared' -and $parts[2] -ne 'Preparation') {
+          throw "Unexpected shared ZIP directory: $entryName"
+        }
+        if ($parts.Count -gt 3 -and $parts[1] -eq '00_Shared' -and $parts[3] -notmatch '^PKG-[0-9]{3,}$') {
+          throw "Unexpected preparation package ID: $entryName"
+        }
+        # ZIP UNIX symbolic links are forbidden, regardless of the platform extracting them.
+        if ((($entry.ExternalAttributes -shr 16) -band 0xF000) -eq 0xA000) {
+          throw "ZIP symbolic link refused: $entryName"
+        }
+        if (!$seen.Add($entryName.TrimEnd('/'))) { throw "Duplicate ZIP path: $entryName" }
+        $count++
+      }
+      if ($count -lt 3) { throw 'Incomplete preparation ZIP' }
+    } finally { $archive.Dispose() }
+    [void](New-Item -ItemType Directory -Path $stage -ErrorAction Stop)
+    [IO.Compression.ZipFile]::ExtractToDirectory($zip, $stage)
+    $stageSubject = Join-Path $stage $subjectName
+    if (!(Test-Path -LiteralPath $stageSubject -PathType Container)) { throw 'Expected subject directory absent' }
+    $otherTop = @(Get-ChildItem -LiteralPath $stage -Force | Where-Object { $_.Name -cne $subjectName })
+    if ($otherTop.Count) { throw 'Unexpected stage contents' }
+    $targetSubject = Join-Path $downloads $subjectName
     # Preflight all files before moving anything, including hidden content.
     foreach ($item in @(Get-Item -LiteralPath $stageSubject) + @(Get-ChildItem -LiteralPath $stageSubject -Force -Recurse)) {
       Assert-NoReparse $item
