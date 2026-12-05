@@ -30,29 +30,33 @@ def hash_command(path):
 def powershell_literal(value):
     return "'" + str(value).replace("'", "''") + "'"
 
-def package_sop(path):
+def package_metadata(path):
     with ZipFile(path) as archive:
         names = [n for n in archive.namelist()
-                 if re.fullmatch(r"[^/]+/ACQ-\d+(?: - [^/]+)?/00_Preparation/SOP_v\d+(?:\.\d+)*\.md", n)]
-    if not names:
-        raise ValueError("Expected packaged SOP in an acquisition")
-    versions = {n.split("SOP_v",1)[1][:-3] for n in names}
-    if len(versions) != 1:
-        raise ValueError("Mixed SOP versions in package")
-    return versions.pop()
+                 if re.fullmatch(r"[^/]+/00_Shared/PKG-\d+/Package_Information\.txt", n)]
+        if len(names) != 1:
+            raise ValueError("Expected exactly one package information file")
+        data = archive.read(names[0]).decode("utf-8")
+    fields = {}
+    for line in data.splitlines():
+        key, sep, value = line.partition(": ")
+        if sep and key in ("SOP Version", "Git Commit"):
+            if key in fields:
+                raise ValueError(f"Duplicate package metadata: {key}")
+            fields[key] = value
+    return fields
+
+def package_sop(path):
+    version = package_metadata(path).get("SOP Version", "")
+    if not re.fullmatch(r"\d+(?:\.\d+)*", version):
+        raise ValueError("Missing or invalid SOP version in package information")
+    return version
 
 def package_commit(path):
     try:
-        with ZipFile(path) as archive:
-            name = next(n for n in archive.namelist()
-                        if re.fullmatch(r"[^/]+/ACQ-\d+(?: - [^/]+)?/00_Preparation/Collection_Instructions\.txt", n))
-            data = archive.read(name).decode("utf-8")
-        for line in data.splitlines():
-            if line.startswith("Git Commit: "):
-                return line.partition(": ")[2]
-    except (FileNotFoundError, KeyError, OSError, StopIteration):
-        pass
-    return "Unavailable"
+        return package_metadata(path).get("Git Commit", "Unavailable")
+    except FileNotFoundError:
+        return "Unavailable"
 
 def _replace_prompt(command, variable, replacement, filename):
     lines = command.splitlines()
@@ -167,9 +171,9 @@ def reference_email(case, name, package_id, acquisitions, investigator, package,
         "4. Start a work session using the combined S command. This records the start clock and a fresh technical environment report.",
         "5. Collect each target URL under its corresponding ACQ directory using approved tools.",
         "6. End the work session using E; use S again for any later work session.",
-        "7. Manually enter applicable SESSION IDs, session times and notes in each acquisition workbook.",
+        "7. Manually enter applicable SESSION IDs and notes in each acquisition workbook.",
         "8. Close and save finalized workbooks and evidence outputs, then seal each acquisition with the manifest command.",
-        "9. Separately email each manifest hash; transfer the relevant ACQ directory and referenced 00_Shared/SESSION directories and verify at destination.",
+        "9. Separately email each manifest hash; transfer the relevant ACQ directory and referenced 00_Shared/SESSION directories to pCloud.",
         "",
         "These are full native PowerShell commands, not executed by the administrative utility.",
         "Review against the approved repository revision before preservation work.",
