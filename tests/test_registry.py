@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 from openpyxl import load_workbook
 from app.database import Registry
-from app.package import build, build_batch, safe_name, FIELDS
+from app.package import build, build_batch, safe_name, acquisition_folder, FIELDS
 from app.sop import highest_released_sop
 from app.config import load_config
 
@@ -68,12 +68,12 @@ class Tests(unittest.TestCase):
                 prefix="001 - Example/"
                 names=set(archive.namelist())
                 self.assertIn(prefix+"00_Shared/Preparation/PKG-001/Package_Information.txt",names)
-                self.assertIn(prefix+"ACQ-001/01_Hunchly/",names)
-                self.assertIn(prefix+"ACQ-002/01_Hunchly/",names)
-                self.assertNotIn(prefix+"ACQ-003/01_Hunchly/",names)
-                self.assertNotIn(prefix+"ACQ-001/03_Network_Capture/",names)
+                self.assertIn(prefix+"ACQ-001 - example.org_path/01_Hunchly/",names)
+                self.assertIn(prefix+"ACQ-002 - www.example.com/01_Hunchly/",names)
+                self.assertNotIn(prefix+"ACQ-003 - new.example.org/01_Hunchly/",names)
+                self.assertNotIn(prefix+"ACQ-001 - example.org_path/03_Network_Capture/",names)
                 for acq,url in ((1,"https://example.org/path"),(2,"https://www.example.com")):
-                    base=prefix+f"ACQ-{acq:03d}/"
+                    base=prefix+acquisition_folder(acq,url)+"/"
                     wb=load_workbook(io.BytesIO(archive.read(
                         base+"06_Acquisition_Logs/Acquisition_Session_Record.xlsx")))
                     try:
@@ -96,8 +96,8 @@ class Tests(unittest.TestCase):
             self.assertNotEqual(path.parent,later.parent)
             with ZipFile(later) as archive:
                 names=archive.namelist()
-                self.assertFalse(any("/ACQ-001/" in p for p in names))
-                self.assertTrue(any("/ACQ-003/" in p for p in names))
+                self.assertFalse(any("/ACQ-001 - example.org_path/" in p for p in names))
+                self.assertTrue(any("/ACQ-003 - new.example.org/" in p for p in names))
                 self.assertFalse(any("/SESSION-001/" in p for p in names))
 
     def test_batch_ids_are_unique_and_not_reused(self):
@@ -124,3 +124,9 @@ class Tests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class AcquisitionFolderTests(unittest.TestCase):
+    def test_windows_safe_label(self):
+        self.assertEqual(acquisition_folder(1,"https://example.com/a/b?token=secret#fragment"),"ACQ-001 - example.com_a_b")
+        self.assertEqual(acquisition_folder(2,"https://example.com:8080/a*"),"ACQ-002 - example.com_8080_a")
+        self.assertLessEqual(len(acquisition_folder(3,"https://example.com/"+ "x"*500)),60)
