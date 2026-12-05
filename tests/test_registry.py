@@ -71,7 +71,7 @@ class Tests(unittest.TestCase):
                 values=" ".join(str(c.value) for ws in workbook for row in ws for c in row if c.value is not None)
                 for forbidden in ("Target Description","Collection Scope","Planned date"):
                     self.assertNotIn(forbidden,values)
-                self.assertEqual(workbook["Session Information"]["B7"].value,"1.1")
+                self.assertEqual(workbook["Session Information"]["B7"].value,"1.2")
                 instructions=archive.read("00_Preparation/Collection_Instructions.txt").decode()
                 for forbidden in ("Description","Scope","Planned date"):
                     self.assertNotIn(forbidden,instructions)
